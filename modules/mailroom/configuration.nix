@@ -18,6 +18,11 @@
 #                             (Setup > Remote control)
 #     sudo mailroom-ctl ...   over SSH: connect | status | live | stop | scene
 #
+# and, where a host turns calamoose.mailroom.proxy.enable on, from anywhere:
+#
+#     https://<domain>/       the same dashboard through the login proxy, with
+#                             an account of the proxy ("From outside the LAN")
+#
 # ── How a feed gets in ──────────────────────────────────────────────────────
 # Every ingest is a MediaMTX path with a user (its own name) and a password:
 #
@@ -49,6 +54,34 @@
 # After a reboot nothing is on the air, records or stays armed by itself
 # (output.resumeAfterReboot below); the show starts when a person says so.
 #
+# ── From outside the LAN ────────────────────────────────────────────────────
+# calamoose.mailroom.proxy.enable puts the dashboard behind the broadcast
+# proxy: a small public server (hosts/broadcast-proxy, which has the runbook)
+# where people sign in with an account of their own, and which forwards what
+# they do to this box over a WireGuard tunnel (modules/mailroom-tunnel). The
+# switch does four things here:
+#   - this end of the tunnel (10.3.10.2; the box dials out, nothing is
+#     forwarded on the router), fenced so that the proxy reaches tcp 8740, the
+#     dashboard, and nothing else on this box;
+#   - api.trustedProxies = the proxy's end of the tunnel (10.3.10.1), the one
+#     address the proxy token counts from;
+#   - api.proxyTokenFile = a token generated on this box (below). A request
+#     from the proxy that carries it is a signed-in person's: it needs no
+#     dashboard token, and the activity log names the account. The dashboard
+#     token itself never leaves this box;
+#   - api.allowedHosts gains the public name (settings.nix,
+#     broadcastProxy.domain): the proxy passes the Host header on as typed.
+# The token is copied to the proxy once, without showing it (from a machine
+# that reaches both):
+#
+#     ssh hub@<this box> sudo mailroom-ctl proxy-token | ssh hub@<proxy> sudo mailroom-proxy upstream-token
+#
+# An account of the proxy is a full operator: mailroomd knows no roles, so
+# whoever the proxy lets in goes live, ends the show, reads the guest keys and
+# opens the OBS desktop (services.mailroom.api.proxyDesktop = false takes the
+# desktop away from them). The LAN side is unchanged: the token login on
+# http://<host>:8740/ works as before, proxy or not.
+#
 # ── Secrets made on the box ─────────────────────────────────────────────────
 # The ingest passwords and the dashboard token are in no vault:
 # mailroom-secrets.service writes them once, before the mailroom units start,
@@ -58,6 +91,8 @@
 #     api-token         48 lower-case letters and digits (mailroomd wants >= 16)
 #     ingest-<name>     32 of the same (mailroom-auth wants 8-128 of the set
 #                       MediaMTX takes; these also survive an RTMP URL)
+#     proxy-token       48 of the same, only with calamoose.mailroom.proxy.enable
+#                       (mailroomd wants >= 32, and not the api-token's value)
 #
 # The mailroom units read them through LoadCredential= when they start, and a
 # unit whose file is not there yet just retries (none has a start limit). To
@@ -66,6 +101,11 @@
 #     sudo rm /var/lib/mailroom-secrets/ingest-live
 #     sudo systemctl restart mailroom-secrets mailroom-auth    # an ingest password
 #     sudo systemctl restart mailroom-secrets mailroomd        # the token
+#
+# and the proxy token the same way as the token (rm proxy-token, the same two
+# units), followed by the copy above: until the proxy has the new one, every
+# request through it ends in its "upstream-credential" error page. The people
+# signed in at the proxy stay signed in.
 #
 # ── The other services on the box ───────────────────────────────────────────
 # Wired here when their modules are enrolled next to this one:
@@ -80,6 +120,8 @@
 #   open in the firewall   8890/udp SRT ingest, 1935/tcp RTMP ingest,
 #                          8740/tcp dashboard + API, 4455/tcp obs-websocket
 #                          gateway
+#   through the tunnel     8740/tcp alone, from the proxy's address (with
+#                          proxy.enable; modules/mailroom-tunnel)
 #   every interface, NOT opened   4460/tcp OBS's own obs-websocket (it cannot
 #                          bind loopback; only mailroomd and its validation
 #                          kit talk to it)
@@ -88,8 +130,10 @@
 #                          MediaMTX playback with ISO recording
 {
   inputs,
+  cala-m-os,
   lib,
   config,
+  options,
   pkgs,
   ...
 }: let
@@ -99,7 +143,16 @@
   # What is generated on the box (mailroom-secrets.service, below).
   ingestPasswordFile = name: "${hostCfg.secretsDir}/ingest-${name}";
   apiTokenFile = "${hostCfg.secretsDir}/api-token";
+  proxyTokenFile = "${hostCfg.secretsDir}/proxy-token";
   generatedIngests = ["live"] ++ hostCfg.extraIngests;
+
+  # The login proxy (calamoose.mailroom.proxy.enable). Its public name and the
+  # tunnel's addresses are settings.nix. `options.calamoose ? mailroomTunnel`
+  # asks whether modules/mailroom-tunnel is enrolled on this host: its option
+  # can only be set where it is declared, and a profile that enrols mailroom
+  # without the tunnel must still evaluate.
+  proxyDomain = cala-m-os.broadcastProxy.domain;
+  hasTunnel = options.calamoose ? mailroomTunnel;
 
   # The sibling services, when their modules are enrolled on this host too.
   # `config.services ? x` asks whether the option exists at all: a profile that
@@ -178,6 +231,10 @@
           gen ${lib.escapeShellArg "ingest-${name}"} 32
         '')
         generatedIngests}
+      ${lib.optionalString hostCfg.proxy.enable ''
+        # What the login proxy presents to mailroomd (api.proxyTokenFile).
+        gen proxy-token 48
+      ''}
     '';
   };
 
@@ -211,7 +268,9 @@
         stop           end the show, or the rehearsal
         scene <name>   auto, live, low, offline, brb, starting, ending or privacy,
                        or any OBS scene by its name
-      Everything here is also on the dashboard. It reads the secrets in
+        proxy-token    the token the login proxy presents to mailroomd, alone on
+                       stdout: for the one-time copy to the proxy, through a pipe
+      Everything but proxy-token is also on the dashboard. It reads the secrets in
       ${hostCfg.secretsDir}, so it runs itself through sudo.
       EOF
       }
@@ -222,7 +281,7 @@
       }
 
       case "''${1:-}" in
-        connect | status | live | stop | scene) ;;
+        connect | status | live | stop | scene | proxy-token) ;;
         "" | help | -h | --help)
           usage
           exit 0
@@ -239,6 +298,8 @@
 
       base="http://127.0.0.1:${toString cfg.api.port}"
       token_file=${lib.escapeShellArg (toString cfg.api.tokenFile)}
+      proxy_token_file=${lib.escapeShellArg proxyTokenFile}
+      proxy_domain=${lib.escapeShellArg proxyDomain}
       lan_host=${lib.escapeShellArg hostCfg.lanAddress}
       public_host=${lib.escapeShellArg publicHost}
 
@@ -329,6 +390,11 @@
         else
           echo "  (no token yet: $token_file is missing or empty; systemctl status mailroom-secrets)"
         fi
+        ${lib.optionalString hostCfg.proxy.enable ''
+        echo
+        echo "Dashboard from outside the LAN (the login proxy: sign in with an account of the proxy, not with the token)"
+        echo "  https://$proxy_domain/"
+      ''}
         show_ingests "$lan_host"
         ${lib.optionalString cfg.obsWebSocket.enable ''
         echo
@@ -395,11 +461,37 @@
         '
       }
 
+      # The proxy token on stdout and nothing else, so that it can go down a
+      # pipe without ever being on a screen or in a file of the operator's.
+      proxy_token() {
+        ${
+        if hostCfg.proxy.enable
+        then ''
+          local token
+          token=$(secret "$proxy_token_file") || die "no proxy token: $proxy_token_file is missing or empty (systemctl status mailroom-secrets)"
+          printf '%s\n' "$token"
+          if [ -t 1 ]; then
+            {
+              echo
+              echo "That is the token mailroomd takes from the login proxy, and only from its end of"
+              echo "the tunnel (${cala-m-os.ip.tunnel.proxy}). It belongs in one other place, on the proxy. Copy it"
+              echo "there without showing it, from a machine that reaches both:"
+              echo "  ssh hub@$lan_host sudo mailroom-ctl proxy-token | ssh hub@$proxy_domain sudo mailroom-proxy upstream-token"
+            } >&2
+          fi
+        ''
+        else ''
+          die "this host has no login proxy in front of its dashboard (calamoose.mailroom.proxy.enable): there is no $proxy_token_file, and nothing of this box behind $proxy_domain"
+        ''
+      }
+      }
+
       command="$1"
       shift
       case "$command" in
         connect) connect ;;
         status) status ;;
+        proxy-token) proxy_token ;;
         live)
           if [ "''${1:-}" = --confirm ]; then
             answer=$(request POST /api/stream/start '{"confirm": true}')
@@ -463,8 +555,27 @@ in {
       default = "/var/lib/mailroom-secrets";
       description = ''
         Root-only directory (0700) for what mailroom-secrets.service generates
-        once on the box: the dashboard token and the ingest passwords. On the
-        persistent root, so a reboot and a rebuild keep them.
+        once on the box: the dashboard token, the ingest passwords and, with
+        proxy.enable, the proxy token. On the persistent root, so a reboot and
+        a rebuild keep them.
+      '';
+    };
+    proxy.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether this host's dashboard is also served through the broadcast
+        proxy, the public login gateway of settings.nix `broadcastProxy`
+        (hosts/broadcast-proxy). Turns on this end of the WireGuard tunnel
+        (calamoose.mailroomTunnel with role "broadcast"; the host must enrol
+        modules/mailroom-tunnel), tells mailroomd to take the proxy's token
+        from the proxy's end of the tunnel and from nowhere else
+        (services.mailroom.api.trustedProxies and api.proxyTokenFile; the
+        token is generated on this box as secretsDir/proxy-token and printed
+        by `mailroom-ctl proxy-token` for the one-time copy), and adds the
+        public name to api.allowedHosts. An account of the proxy is then a
+        full operator of this host's stream. Access from the LAN with the
+        dashboard token is not changed by it.
       '';
     };
   };
@@ -484,7 +595,33 @@ in {
     # mailroom-mediamtx` afterwards: a MediaMTX that no longer accepts the
     # configuration mailroom generates restarts for ever, and there is no
     # ingest until the host is back on its previous generation.
-    calamoose.beta.packages = ["mediamtx"];
+    calamoose =
+      {beta.packages = ["mediamtx"];}
+      # ---- The login proxy: this end of the tunnel -------------------------
+      # proxy.enable makes this box the "broadcast" end of the WireGuard link
+      # to the proxy; modules/mailroom-tunnel has the interface, its key and
+      # the firewall rules that leave the proxy nothing but the dashboard.
+      # The guard is on the option's existence, which a definition inside a
+      # false mkIf would still need (asserted below with what to do).
+      // lib.optionalAttrs hasTunnel {
+        mailroomTunnel = lib.mkIf hostCfg.proxy.enable {
+          enable = true;
+          role = "broadcast";
+        };
+      };
+
+    assertions = [
+      {
+        assertion = !hostCfg.proxy.enable || hasTunnel;
+        message = "calamoose.mailroom.proxy.enable needs modules/mailroom-tunnel on this host: add \"mailroom-tunnel\" to the profile's extra_user_modules in the host's configuration.nix.";
+      }
+      {
+        # Both ends of the tunnel are built from that one number: this box's
+        # firewall admits it and the proxy's upstream URL names it.
+        assertion = !(hostCfg.proxy.enable && hasTunnel) || cfg.api.port == config.calamoose.mailroomTunnel.dashboardPort;
+        message = "services.mailroom.api.port (${toString cfg.api.port}) is not the port the tunnel to the login proxy lets through (calamoose.mailroomTunnel.dashboardPort). Change that option's default in modules/mailroom-tunnel and deploy both hosts.";
+      }
+    ];
 
     services.mailroom = {
       enable = true;
@@ -524,11 +661,24 @@ in {
       # names and these. A request under any other name gets 403 "host not
       # allowed" before any login — that is what keeps a DNS-rebinding page
       # away — so a host lists the names its LAN really uses for it.
+      #
+      # With proxy.enable the login proxy is one more way in (header, "From
+      # outside the LAN"): mailroomd takes proxyTokenFile from trustedProxies,
+      # the proxy's end of the tunnel, and from no other address (there it is
+      # a wrong token like any other), and answers to the public name, which
+      # the proxy sends on as the Host header. The name goes into
+      # allowedHosts and NOT into publicHost: that one is printed into the
+      # encoder and guest connection strings, and the ingests are not behind
+      # the proxy.
       api = {
         listenAddress = "0.0.0.0";
         openFirewall = true;
         tokenFile = apiTokenFile;
-        allowedHosts = [hostCfg.lanAddress config.networking.hostName];
+        allowedHosts =
+          [hostCfg.lanAddress config.networking.hostName]
+          ++ lib.optional hostCfg.proxy.enable proxyDomain;
+        trustedProxies = lib.mkIf hostCfg.proxy.enable [cala-m-os.ip.tunnel.proxy];
+        proxyTokenFile = lib.mkIf hostCfg.proxy.enable proxyTokenFile;
       };
 
       # ---- Remote-control apps ----------------------------------------------
@@ -716,11 +866,19 @@ in {
       # entry with restartUnits = ["mailroomd.service"]>; }.
     };
 
-    # Generated once, before the units that read them. A unit rather than an
-    # activation snippet, so that its place in the boot order is written down
-    # (before =) and a failed run is tried again.
+    # Generated once, before the units that read them (mailroomd also loads
+    # the proxy token as a credential, where a host has one). A unit rather
+    # than an activation snippet, so that its place in the boot order is
+    # written down (before =) and a failed run is tried again.
     systemd.services.mailroom-secrets = {
-      description = "Mailroom: the ingest passwords and the dashboard token, generated once";
+      description =
+        "Mailroom: "
+        + (
+          if hostCfg.proxy.enable
+          then "the ingest passwords, the dashboard token and the proxy token"
+          else "the ingest passwords and the dashboard token"
+        )
+        + ", generated once";
       wantedBy = ["multi-user.target"];
       before = [
         "mailroom-auth.service"

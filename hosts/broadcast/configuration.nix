@@ -20,6 +20,9 @@
 #   ssh hub@10.2.10.2        the keys in users/streamer/public_keys;
 #                            `sudo mailroom-ctl connect` prints every address,
 #                            password and the dashboard token
+# and, the dashboard alone, from anywhere, by people with an account on the
+# broadcast proxy ("From outside the LAN" below):
+#   https://mailroom.thecompany.inc/
 # The local console is the fallback for when the network is not there: a
 # visible boot menu, a verbose boot and a login prompt on tty1 (see "Headless"
 # and "Boot visibility" below).
@@ -44,6 +47,52 @@
 #   without it carries no vertical and says so.
 #   After a power cut the box comes back OFF the air (resumeAfterReboot is
 #   off): somebody presses Go live again.
+#
+# ── From outside the LAN ────────────────────────────────────────────────────
+#   https://mailroom.thecompany.inc/   the same dashboard, for the people who
+#                                      are not in the studio (the name is
+#                                      settings.nix, broadcastProxy.domain)
+# That name is the broadcast proxy (hosts/broadcast-proxy; its header is the
+# runbook: the install, the bring-up in order, the accounts, the logs): a
+# small public server that ends https, signs people in with an account of
+# their own (a password, and an authenticator code where the account has one)
+# and passes what they do on to this box. An account there is a full operator
+# of the stream: go live, end it, the scenes, the destinations, the guest
+# keys, the OBS desktop. Nobody is given the dashboard token for it, and the
+# token login on the LAN works as before.
+#
+# Between the two is a WireGuard tunnel (modules/mailroom-tunnel), which this
+# box dials: it is on DHCP behind the router, the router forwards nothing for
+# it, and the proxy has the public address. Through the tunnel the proxy
+# reaches mailroom's dashboard, tcp 8740, and nothing else: not sshd, not the
+# ingests, not the obs-websocket gateway, not multichat or chat-cards, and
+# nothing behind this box ("Firewall" below). mailroomd for its part believes
+# the proxy only from the proxy's end of the tunnel and only with the proxy
+# token, which is generated on this box (modules/mailroom, "From outside the
+# LAN").
+# The phone's feed and its remote-control app do NOT come this way: the
+# ingests and obs-websocket stay on the LAN, or behind the router's forwards
+# (publicHost below).
+#
+# What this box has for the bring-up (the proxy's header has the order):
+#   sudo mailroom-tunnel-key        this end's public key, for settings.nix
+#                                   (broadcastProxy.publicKeys.broadcast)
+#   systemctl status wireguard-wg-mailroom    "active (exited)" from the first
+#                                   boot on. "failed" means a firewall rule of
+#                                   the tunnel was missing; its log names it,
+#                                   and modules/mailroom-tunnel says what then
+#   sudo wg show wg-mailroom        "latest handshake", once both hosts run a
+#                                   configuration that has both keys
+#   sudo mailroom-ctl proxy-token   the proxy token, for the one-time copy to
+#                                   the proxy (through a pipe; the line is in
+#                                   modules/mailroom)
+#   sudo iptables -vnL mailroom-tunnel-in     what came in through the tunnel
+#                                   and, on the last rule, what was refused
+# Until settings.nix has the proxy's key and address this end has no peer:
+# the interface is there, nothing can cross it, and nothing else on the box
+# is different. While the tunnel or the proxy is down the public name shows
+# the proxy's error page (or nothing); the LAN dashboard, a running show and
+# everything else on this box carry on.
 #
 # ── Rebuilding ──────────────────────────────────────────────────────────────
 #   cd /etc/nixos && git pull
@@ -211,15 +260,27 @@
 #      off air, to see it come back by itself.
 #
 # ── Firewall ────────────────────────────────────────────────────────────────
-# Opened by this change, next to sshd's 22, multichat's 8081 and chat-cards'
-# 8787 (and 8082 for battlestation alone):
+# Open on the LAN, next to sshd's 22, multichat's 8081 and chat-cards' 8787
+# (and 8082 for battlestation alone):
 #   TCP  1935  RTMP ingest          UDP  8890  SRT ingest
 #   TCP  4455  obs-websocket gateway
 #   TCP  8740  mailroom's dashboard and API
 # Nothing else of mailroom's is reachable: OBS's own websocket (4460) listens
-# on every interface but is not opened, the rest is on loopback. No VPN, no
-# reverse proxy, no TLS: this is a LAN box, and what reaches it from outside
-# is the UniFi router's to decide.
+# on every interface but is not opened, the rest is on loopback.
+# The tunnel to the broadcast proxy (wg-mailroom, 10.3.10.2) is one more
+# interface and NOT one more LAN. Of everything above, one port is reachable
+# through it:
+#   TCP  8740  mailroom's dashboard and API, from 10.3.10.1 (the proxy's end)
+# and everything else that arrives over it is dropped, whatever this host has
+# open elsewhere, by a chain of its own ahead of the host's firewall
+# (mailroom-tunnel-in; modules/mailroom-tunnel has the rules and why they
+# stand even while the firewall is stopped). Nothing is forwarded between the
+# tunnel and the LAN. The box opens no port for the tunnel either: it dials
+# the proxy (udp 51820 there), and the answers are an established flow.
+# So this box has one VPN, for the dashboard alone, and still no reverse proxy
+# and no TLS of its own: https ends on the proxy, which speaks plain http to
+# the dashboard inside the tunnel. What else reaches the box from outside (the
+# ingests, once the router forwards them) is the UniFi router's to decide.
 {
   lib,
   initialInstallMode,
@@ -244,8 +305,11 @@ in {
   #                                      private mailroom input)
   #   this file (below)               -> stream-key-* (mailroomd: the keys of
   #                                      the three destinations)
-  # mailroom's ingest passwords and dashboard token are NOT here: the box
-  # generates them itself (modules/mailroom, mailroom-secrets.service).
+  # mailroom's ingest passwords, its dashboard token and the proxy token are
+  # NOT here: the box generates them itself (modules/mailroom,
+  # mailroom-secrets.service). Nor is the tunnel's WireGuard key
+  # (modules/mailroom-tunnel: /var/lib/wireguard/mailroom.key, made at the
+  # first start; only its public half is written down, in settings.nix).
   calamoose.enableSecrets = "online";
 
   # 2.0.0: the box changes roles. 1.x was the desktop production and then the
@@ -289,7 +353,9 @@ in {
         machine_uuid = machine_uuid;
         # nix-github-token = the PAT that lets Nix fetch the PRIVATE mailroom
         # flake input at eval time (keyed by the user PROFILE, as on tci-cloud).
-        extra_user_modules = {streamer = ["nix-github-token"];};
+        # mailroom-tunnel = this box's end of the WireGuard link to the
+        # broadcast proxy; calamoose.mailroom.proxy.enable (below) turns it on.
+        extra_user_modules = {streamer = ["nix-github-token" "mailroom-tunnel"];};
       })
     ]
     ++ lib.optional (!initialInstallMode) ({config, ...}: {
@@ -493,6 +559,19 @@ in {
         # was for the desktop OBS. A feed of its own, with its own password;
         # it never drives the automatic switching (that is "live").
         extraIngests = ["battlestation"];
+        # The dashboard from outside the LAN, through the broadcast proxy
+        # (header, "From outside the LAN"). This is this box's half: its end
+        # of the tunnel (modules/mailroom-tunnel, enrolled above), the proxy
+        # token, and the public name among the names the dashboard answers
+        # to. It is safe to deploy before the proxy exists: with
+        # broadcastProxy.publicKeys.proxy and .endpoint still null in
+        # settings.nix the tunnel has no peer, and mailroomd takes the proxy
+        # token from an address nobody has. To take the public way in away
+        # again, set this to false and switch: the tunnel interface goes at
+        # the switch (its firewall chains at the next boot; they match
+        # nothing until then) and mailroomd stops taking the proxy token.
+        # The token file stays in /var/lib/mailroom-secrets.
+        proxy.enable = true;
       };
 
       services.mailroom = {
@@ -504,10 +583,11 @@ in {
         # connect` then prints the strings for both.
         # publicHost = "<public name>";
 
-        # More names the dashboard answers to, besides the LAN address and the
-        # bare host name (modules/mailroom). Each is a name the LAN's resolver
-        # has to serve for this box before it does anything; a browser that
-        # uses another one gets 403 "host not allowed" (checklist j).
+        # More names the dashboard answers to, besides the LAN address, the
+        # bare host name and, with proxy.enable, the proxy's public name
+        # (modules/mailroom). Each is a name the LAN's resolver has to serve
+        # for this box before it does anything; a browser that uses another
+        # one gets 403 "host not allowed" (checklist j).
         api.allowedHosts = ["broadcast.local" "broadcast.calamos.family"];
 
         obs = {
