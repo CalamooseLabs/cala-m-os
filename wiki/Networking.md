@@ -6,7 +6,7 @@ This page collects the fleet's addressing plan and the networking mechanisms use
 
 ## Address plan
 
-Two `/26` subnets, both defined in `settings.nix` (`cala-m-os.ip.lab` and `cala-m-os.ip.studio`) — see [[Global Settings|Global-Settings]] for the full tables.
+Two `/26` subnets and one point-to-point `/30`, all defined in `settings.nix` (`cala-m-os.ip.lab`, `cala-m-os.ip.studio` and `cala-m-os.ip.tunnel`) — see [[Global Settings|Global-Settings]] for the full tables.
 
 The **lab** subnet **`10.10.10.0/26`** holds the homelab and its services:
 
@@ -44,6 +44,15 @@ The **studio** subnet **`10.2.10.0/26`** holds the live-broadcast rig:
 
 Everything else of mailroom's stays on loopback, except OBS's own websocket (`4460/tcp`), which listens on every interface and is deliberately not opened.
 
+That table is the LAN. `broadcast` has one more interface, the WireGuard tunnel to the broadcast proxy, and through it only `8740/tcp` is reachable, from the proxy's address alone — see [The broadcast tunnel](#the-broadcast-tunnel).
+
+The **tunnel** subnet **`10.3.10.0/30`** is the WireGuard link between the broadcast proxy and `broadcast`. It has no gateway and no DHCP, and nothing is routed behind either address:
+
+| Address | Host/role |
+|---------|-----------|
+| `10.3.10.1` | the broadcast proxy (the public server; WireGuard listens on `51820/udp` there) |
+| `10.3.10.2` | broadcast (dials the proxy; opens no port for the tunnel) |
+
 A separate **`10.1.10.0/24`** segment is used by the `livedata` guests (`openreturn` `10.1.10.41`, `quorumcall` `10.1.10.42`, gateway `10.1.10.1`) via per-guest `ipOverride`/`gatewayOverride`/`dns`.
 
 ---
@@ -66,7 +75,7 @@ flowchart TD
 - **Default workstation:** NetworkManager on (`non-vm.nix`, `mkDefault`). WiFi credentials come from agenix `.nmconnection` secrets in `modules/wifi`. See [[Secrets & Security|Secrets-and-Security]].
 - **`lanstation`:** forces `networking.networkmanager.enable = lib.mkForce false` and uses static interface config across its NICs (`10.10.10.41`–`44`).
 - **VM hosts:** use systemd-networkd with macvtap bridges (below).
-- **Firewall:** `networking.firewall.enable = true` in `_core`; modules open the ports they need (e.g. `cala-caddy` opens 80/443; tailscale trusts `tailscale0`).
+- **Firewall:** `networking.firewall.enable = true` in `_core`; modules open the ports they need (e.g. `cala-caddy` opens 80/443; tailscale trusts `tailscale0`). Ports are opened on every interface; the one interface that must not get them, the broadcast tunnel, has chains of its own ahead of the firewall (below).
 
 ---
 
@@ -89,6 +98,46 @@ flowchart LR
 
 ---
 
+## The broadcast tunnel
+
+`modules/mailroom-tunnel` (option `calamoose.mailroomTunnel = { enable; role = "proxy" | "broadcast"; }`) is one module for both ends of the WireGuard link `wg-mailroom`. Everything else comes from `settings.nix`: the addresses (`ip.tunnel`), the proxy's port, public address and both public keys (`broadcastProxy`).
+
+```mermaid
+flowchart LR
+  B["browser"] -->|"https"| PX["broadcast proxy<br/>10.3.10.1 · 51820/udp"]
+  PX ==>|"wg-mailroom<br/>tcp 8740 only"| BC["broadcast<br/>10.3.10.2"]
+  BC -.->|"dials, keepalive 25 s"| PX
+```
+
+- **Who dials:** `broadcast` is on DHCP behind the studio's router and nothing is forwarded to it, so it dials the proxy and keeps the router's mapping alive (`persistentKeepalive = 25`). The proxy listens (`broadcastProxy.port`, opened in its firewall).
+- **Keys:** each box generates its own private key at the first start (`/var/lib/wireguard/mailroom.key`, root-only, in no vault). `sudo mailroom-tunnel-key` prints the public key and says where it goes. The public keys and the proxy's address are committed in `settings.nix`, so the bring-up is two rounds: deploy with the keys still `null` (the interface comes up without a peer and nothing can cross), read both keys, commit them with `broadcastProxy.endpoint`, deploy both hosts again. `sudo wg show wg-mailroom` then shows a handshake on each.
+- **Backend:** both ends use nixpkgs' scripted WireGuard units (`wireguard-wg-mailroom.service`, `-key`, `-peer-<other end>`). The module sets `networking.wireguard.useNetworkd = false`, because on a networkd host (the proxy, `machines/modules/hetzner-cloud`) the networkd backend refuses `generatePrivateKeyFile` at evaluation.
+
+**What may cross it.** A WireGuard interface is an interface like any other: every port `broadcast` opens is open on it, and any process on the proxy can send into it. The module therefore fences it, on both ends:
+
+| Path | Allowed | Everything else |
+|------|---------|-----------------|
+| proxy → broadcast | new TCP connections to `10.3.10.2:8740` (mailroom's dashboard and API), opened on the proxy by the user `mailroom-proxy` | on the proxy: rejected for every other user (root and Caddy included) and every other destination; on broadcast: dropped, whatever the host has open (`22`, the ingests, `4455`, `8081`, `8787`, ping) |
+| broadcast → proxy | answers to those connections | dropped on the proxy |
+| through either host | nothing | dropped (no forwarding into or out of the tunnel) |
+| IPv6 on the tunnel | nothing | dropped / rejected |
+
+With the iptables firewall (every host today) these are three chains of the module's own — `mailroom-tunnel-in`, `mailroom-tunnel-out` (proxy only) and `mailroom-tunnel-fwd` — each jumped to from the **first** rule of `INPUT`, `OUTPUT` and `FORWARD` for packets on `wg-mailroom` only. They are installed from `networking.firewall.extraCommands` but do not live in `nixos-fw`:
+
+- a packet on the tunnel is decided before the host's own rules, so neither an `allowedTCPPorts` entry nor a port opened by hand with `nixos-firewall-tool open` (it inserts at the top of `nixos-fw`) opens anything to the tunnel, and no packet on another interface ever enters these chains (the LAN and SSH are not affected);
+- the chains are replaced atomically at every firewall start and reload (`iptables-restore --noflush`), so a reload neither duplicates rules nor leaves a moment without them, and an open dashboard connection survives it;
+- rules that cannot be loaded leave that chain as a single `DROP` (the reason is in `journalctl -u firewall`), and the firewall's own script carries on;
+- they stay in place while the firewall is stopped or after a failed reload (nixpkgs' firewall then leaves the host open; the tunnel stays fenced);
+- `wireguard-wg-mailroom.service` refuses to create the interface while a jump is missing: the unit fails with the missing rule in its log and stays failed (a firewall that did not start is a matter for a person). Once the firewall is back, `sudo systemctl start wireguard-wg-mailroom.target` brings the tunnel up; every switch and every boot does that by itself.
+
+With `networking.nftables.enable` the same decisions are a table `inet mailroom-tunnel` whose chains hook in ahead of the firewall's (`priority filter - 10`), and the WireGuard unit is bound to `nftables.service`.
+
+To look: `sudo wg show wg-mailroom` (the peer and its latest handshake), `systemctl status wireguard-wg-mailroom` (`failed` with "not creating wg-mailroom" in its log: a firewall rule was missing, and the log names it) and `sudo iptables -vnL mailroom-tunnel-in` (and `-out`, `-fwd`); a count on a chain's last rule is something that was refused. On the proxy the one open path can only be tried as the daemon's user: `sudo -u mailroom-proxy curl -s -o /dev/null -w '%{http_code}\n' http://10.3.10.2:8740/` prints mailroomd's HTTP status, and the same line as root prints `000`.
+
+What the fence does not cover: the iptables jumps are first when they are added, and nixpkgs' firewall and NAT only append after them, but a tool that later inserts rules of its own at the top of a built-in chain (Docker does, in `FORWARD`) would be asked first; neither host runs one. And root on the proxy can remove the proxy's own rules and holds the proxy token, so a proxy that is taken over as root is a full operator of the stream. `broadcast`'s side still holds then: the proxy reaches the dashboard and nothing else on that box or behind it. mailroomd for its part takes the proxy token from `10.3.10.1` only (`services.mailroom.api.trustedProxies`).
+
+---
+
 ## Reverse proxy & TLS
 
 `cala-caddy` fronts services with TLS; `cala-certs` issues a `*.calamooselabs.com` wildcard via Cloudflare DNS-01. Guests that serve behind Caddy get the cert over a virtiofs `acmecerts` share. See [[Services|Services]].
@@ -97,6 +146,7 @@ flowchart LR
 
 ## VPN & mesh
 
+- **`mailroom-tunnel`** — the WireGuard link between the broadcast proxy and `broadcast`, for mailroom's dashboard alone; see [The broadcast tunnel](#the-broadcast-tunnel).
 - **`tailscale`** — mesh VPN; firewall trusts `tailscale0`; auth key from agenix.
 - **`vpn` / `proton-vpn`** — NetworkManager VPN connections from agenix `.nmconnection` secrets.
 - **torrent guest** — qBittorrent runs behind a WireGuard (ProtonVPN) tunnel; the WG config arrives via virtiofs at `/run/hostsecrets/proton-vpn.conf`.
@@ -109,6 +159,8 @@ flowchart LR
 | Concern | Where |
 |---------|-------|
 | Static IP table | `settings.nix` → `cala-m-os.ip` |
+| Broadcast tunnel: addresses, port, endpoint, public keys | `settings.nix` → `cala-m-os.ip.tunnel`, `cala-m-os.broadcastProxy` |
+| Broadcast tunnel: interface and firewall rules | `modules/mailroom-tunnel` |
 | Subnet prefix | `settings.nix` → `networking.prefixLength` ("26") |
 | macvtap network name | `settings.nix` → `networking.network-name` ("10-macvtap") |
 | WiFi/VPN credentials | `modules/wifi`, `modules/vpn` (agenix) |
