@@ -124,7 +124,7 @@ flowchart LR
 
 With the iptables firewall (every host today) these are three chains of the module's own — `mailroom-tunnel-in`, `mailroom-tunnel-out` (proxy only) and `mailroom-tunnel-fwd` — each jumped to from the **first** rule of `INPUT`, `OUTPUT` and `FORWARD` for packets on `wg-mailroom` only. They are installed from `networking.firewall.extraCommands` but do not live in `nixos-fw`:
 
-- a packet on the tunnel is decided before the host's own rules, so an `allowedTCPPorts` entry never opens anything to the tunnel, and no packet on another interface ever enters these chains (the LAN and SSH are not affected);
+- a packet on the tunnel is decided before the host's own rules, so neither an `allowedTCPPorts` entry nor a port opened by hand with `nixos-firewall-tool open` (it inserts at the top of `nixos-fw`) opens anything to the tunnel, and no packet on another interface ever enters these chains (the LAN and SSH are not affected);
 - the chains are replaced atomically at every firewall start and reload (`iptables-restore --noflush`), so a reload neither duplicates rules nor leaves a moment without them, and an open dashboard connection survives it;
 - rules that cannot be loaded leave that chain as a single `DROP` (the reason is in `journalctl -u firewall`), and the firewall's own script carries on;
 - they stay in place while the firewall is stopped or after a failed reload (nixpkgs' firewall then leaves the host open; the tunnel stays fenced);

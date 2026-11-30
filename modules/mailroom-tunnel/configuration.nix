@@ -91,7 +91,9 @@
 #                                                      is in settings.nix
 #
 # networkd leaves an interface it has no .network file for alone (the Hetzner
-# module's unit matches en* only).
+# module's unit matches en* only), and so does NetworkManager on broadcast: an
+# interface it did not make is "unmanaged" in `nmcli device`, also after a
+# restart of NetworkManager.
 {
   cala-m-os,
   config,
@@ -123,16 +125,23 @@
   # The account the proxy's daemon runs as (the mailroom flake's proxy module
   # makes it: a static system user, because Caddy joins its group). iptables
   # and nft both look the name up when the rule is loaded, and an unknown name
-  # is an error there. So the rule that lets it into the tunnel is only
-  # written when this configuration declares the user (a warning says so when
-  # it does not), and a declared user is there before either firewall loads:
-  # NixOS makes the accounts in the activation script, before any unit starts,
-  # at boot and at a switch. Should the name still not resolve (with userborn
-  # or systemd-sysusers the iptables firewall may start before the accounts
-  # exist at a first boot), the iptables script closes that one chain and
-  # carries on (fenceFunction): the firewall starts, nothing gets into the
-  # tunnel, and the next firewall reload puts it right. nftables.service is
-  # ordered after sysinit.target, behind both of those.
+  # is an error there. What keeps that from ever costing the host its
+  # firewall:
+  #   - the rule that lets the user into the tunnel is only written when this
+  #     configuration declares the user (a warning says so when it does not),
+  #     and a declared user is there before either firewall loads: NixOS
+  #     makes the accounts in the activation script, before any unit starts,
+  #     at boot and at a switch;
+  #   - iptables: should the name still not resolve (with userborn or
+  #     systemd-sysusers the firewall may start before the accounts exist at
+  #     a first boot), the script closes that one chain and carries on
+  #     (fenceFunction): the firewall starts, nothing gets into the tunnel,
+  #     and the next firewall reload, or boot, puts it right;
+  #   - nftables has no such second line: nft refuses a ruleset whole when it
+  #     cannot resolve a name in it (at a reload the loaded one stays; at boot
+  #     there is none). nftables.service is ordered after sysinit.target,
+  #     which userborn and systemd-sysusers both finish before, so the
+  #     accounts are there when it loads.
   proxyUser = "mailroom-proxy";
   proxyUserDeclared = config.users.users ? ${proxyUser};
 
@@ -148,9 +157,11 @@
   # final "refuse", and only then hooks the chain into INPUT; its stop script
   # (which also runs when a reload fails) unhooks it and leaves the host open.
   # Rules of this module inside nixos-fw would have to be inserted above the
-  # interface-agnostic accepts (allowedTCPPorts and friends come first), and
-  # would still go away with the chain: a stopped or failed firewall would put
-  # every port of broadcast on the tunnel. So the fence is chains of its own:
+  # interface-agnostic accepts (allowedTCPPorts and friends come first). They
+  # would not stay on top (`nixos-firewall-tool open` inserts its accept as
+  # the chain's first rule), and they would go away with the chain: a stopped
+  # or failed firewall would put every port of broadcast on the tunnel. So
+  # the fence is chains of its own:
   #
   #     mailroom-tunnel-in     INPUT   -i wg-mailroom
   #     mailroom-tunnel-out    OUTPUT  -o wg-mailroom     (proxy only)
