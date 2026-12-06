@@ -159,12 +159,14 @@
 #   EV-yield readout; from a 1.0.23 server also Lan's fix (the analyst on the
 #   mezzanine of the Company's Hua Zhan City branch office stops hailing a
 #   player who beat her or paid her 80 CD bow-out into a page with both
-#   buttons locked and no way out) and the rewrite of Ludwig, the Jigglypuff
-#   on the wool house roof. In a world placed before 1.0.23 both NPCs keep
-#   their old pages until the world is recycled: Lan stops hailing there too
-#   (that part is in the jar), but a player who paid her bow-out and talks to
-#   her still gets stuck (mod wiki: Development-Multiplayer-Server, Known
-#   limits). What an older pack does NOT get is client-side: the repaired
+#   buttons locked and no way out; Yan at the same office's door had the same
+#   trap after his 150 CD bow-out and is fixed the same way) and the rewrite of
+#   Ludwig, the Jigglypuff on the wool house roof. In a world placed before
+#   1.0.23 these NPCs keep their old pages until the world is recycled: Lan
+#   and Yan stop hailing there too (that part is in the jar), but a player who
+#   paid either bow-out and talks to them can still get stuck (mod wiki:
+#   Development-Multiplayer-Server, Known limits). All three were played on a
+#   dev server with a client on 2026-12-06; not on this box. What an older pack does NOT get is client-side: the repaired
 #   graphics selector, the 75 % volume default and, on 1.0.22 only, the
 #   Inventory Sorting button and key.
 #   Inventory Sorting was in 1.0.22 alone. The 1.0.22 bundle carries it (the
