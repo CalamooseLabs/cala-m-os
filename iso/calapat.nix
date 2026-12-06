@@ -1,10 +1,11 @@
 # Media-provisioned PAT → GitHub token for Nix, on the live installer.
 #
 # A host with a PRIVATE `github:` flake input (tci-cloud's cobblemon-initiative,
-# battlestation/devbox's bookkeeper) can't even be evaluated by the installer
-# without an `access-tokens` line, and that line lives in Proton Pass (item
-# `nix-github-token`, see modules/nix-github-token). So when the install media
-# carries a Proton Pass PAT, log in with it and fetch the line:
+# battlestation/devbox's bookkeeper, broadcast's mailroom) can't even be
+# evaluated by the installer without an `access-tokens` line, and that line
+# lives in Proton Pass (item `nix-github-token`, see modules/nix-github-token).
+# So when the install media carries a Proton Pass PAT, log in with it and fetch
+# the line:
 #
 #   - /iso/calapat/pat   — injected into an ISO *file* by `build-pat-iso` (dev
 #                          shell). For cloud custom-ISO uploads: a virtual CD-ROM

@@ -26,11 +26,13 @@
 #
 # Trust, both ways:
 #   - An account here is a FULL OPERATOR of the stream. mailroomd knows no
-#     roles: whoever signs in goes live and ends the show, changes scenes and
-#     destinations, reads the guests' keys and the obs-websocket password,
-#     sets plugin secrets, and opens the OBS desktop, which is a mouse and a
-#     keyboard in OBS on broadcast (its scripts and file dialogs included).
-#     Give an account to people who would be handed the stream anyway.
+#     roles for it: whoever signs in goes live and ends the show, changes
+#     scenes and destinations, reads the guests' keys and the obs-websocket
+#     password, starts and stops plugins, and opens the OBS desktop, which is
+#     a mouse and a keyboard in OBS on broadcast (its scripts and file dialogs
+#     included). Only managing plugins (install, update, remove, settings and
+#     secrets) takes an account that is an admin here. Give an account to
+#     people who would be handed the stream anyway.
 #   - Root on this box is as much: it holds the upstream token and can make
 #     accounts. So is the Hetzner account: its web console lands in a shell as
 #     hub (below, "Headless"), and Rescue mounts the disk. Keep a second
@@ -163,10 +165,11 @@
 #      argument). --totp also sets up the code from an authenticator app: it
 #      shows a QR code and wants one current code before anything is saved.
 #      The first account is an admin whatever is asked: an admin sees, on the
-#      gateway's page, the activity, sessions and locks of everybody. The
-#      command ends with a device link, good once and for 10 minutes: opened
-#      in the person's browser it makes that browser a known one, which is
-#      what gets them in while somebody else is guessing at their name.
+#      gateway's page, the activity, sessions and locks of everybody, and may
+#      manage plugins on the dashboard. The command ends with a device link,
+#      good once and for 10 minutes: opened in the person's browser it makes
+#      that browser a known one, which is what gets them in while somebody
+#      else is guessing at their name.
 #      Then open https://mailroom.thecompany.inc/ and sign in.
 #   5. What to check:
 #        - The sign-in page has a valid certificate, and http:// redirects.

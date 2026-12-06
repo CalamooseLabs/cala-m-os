@@ -81,19 +81,19 @@ The [[MicroVMs|MicroVMs]] manager looks up `cala-m-os.ip.lab.<vmName>` to assign
 | `ip.tunnel.proxy` | `10.3.10.1` | the broadcast proxy's end |
 | `ip.tunnel.broadcast` | `10.3.10.2` | broadcast's end |
 
-Unlike the two LANs these ARE assigned from here: `modules/mailroom-tunnel` puts the address on each end's WireGuard interface (`wg-mailroom`). The same two addresses are in the firewall rules that fence the tunnel, in `services.mailroom.api.trustedProxies` on broadcast (`ip.tunnel.proxy`: the one address mailroomd takes the proxy token from) and, on the proxy, in the upstream URL (`ip.tunnel.broadcast`). It is a point-to-point link: no gateway, no DHCP, nothing routed behind either end. Nothing else on either end's network may use these addresses: each end refuses the other's address on every interface but the tunnel, so that a packet for it never leaves on the default route while `wg-mailroom` is down. See [[Networking|Networking]].
+Unlike the two LANs these ARE assigned from here: `modules/mailroom-tunnel` puts the address on each end's WireGuard interface (`wg-mailroom`). The same two addresses are in the firewall rules that fence the tunnel, in `services.mailroom.api.trustedProxies` on broadcast (`ip.tunnel.proxy`: the one address mailroomd takes the proxy token from) and, on the proxy, in the gateway's upstream URL (`ip.tunnel.broadcast`: `services.mailroom-proxy.upstream.url` is `http://10.3.10.2:8740`, set by `modules/mailroom-proxy`). It is a point-to-point link: no gateway, no DHCP, nothing routed behind either end. Nothing else on either end's network may use these addresses: each end refuses the other's address on every interface but the tunnel, so that a packet for it never leaves on the default route while `wg-mailroom` is down. See [[Networking|Networking]].
 
 ## `broadcastProxy` — the public login gateway of broadcast's dashboard
 
 | Key | Value | Used for |
 |-----|-------|----------|
-| `broadcastProxy.domain` | `"mailroom.thecompany.inc"` | The public name of the dashboard (an A record must point at the proxy). On broadcast it is added to `services.mailroom.api.allowedHosts` and printed by `mailroom-ctl connect` |
+| `broadcastProxy.domain` | `"mailroom.thecompany.inc"` | The public name of the dashboard (an A record must point at the proxy). On the proxy it is `services.mailroom-proxy.domain` (`modules/mailroom-proxy`): Caddy's virtual host and certificate, and the only Host the gateway answers for. On broadcast it is added to `services.mailroom.api.allowedHosts` and printed by `mailroom-ctl connect` |
 | `broadcastProxy.port` | `51820` | WireGuard, udp, on the proxy: its `listenPort`, opened in its firewall, and the port broadcast dials |
-| `broadcastProxy.endpoint` | `null` until known | The proxy's public IPv4 (the address alone), what broadcast dials. Asserted to be set once `publicKeys.proxy` is |
+| `broadcastProxy.endpoint` | `null` until known | The proxy's public IPv4 (the address alone), what broadcast dials. Asserted to be set once `publicKeys.proxy` is. The same address is `calamoose.hetznerCloud.ipv4Address` in `hosts/broadcast-proxy/configuration.nix`, set there by hand |
 | `broadcastProxy.publicKeys.proxy` | `null` until known | The proxy's WireGuard public key: broadcast's peer |
 | `broadcastProxy.publicKeys.broadcast` | `null` until known | broadcast's WireGuard public key: the proxy's peer |
 
-The three `null`s are filled in during the bring-up: each box generates its private key at its first start and `sudo mailroom-tunnel-key` prints the public one (and compares it with what this table held when the system was built). While a side's peer key is `null` its interface exists without a peer, and nothing can cross the tunnel; both hosts are deployed again once the values are committed. `modules/mailroom-tunnel` checks the shapes at evaluation (a key is 44 characters of base64, the endpoint an IPv4 address without a port).
+The three `null`s are filled in during the bring-up: each box generates its private key at its first start and `sudo mailroom-tunnel-key` prints the public one (and compares it with what this table held when the system was built). While a side's peer key is `null` its interface exists without a peer, and nothing can cross the tunnel; both hosts are deployed again once the values are committed (the order, with the commands, is "Bring-up" in the header of `hosts/broadcast-proxy/configuration.nix`). `modules/mailroom-tunnel` checks the shapes at evaluation (a key is 44 characters of base64, the endpoint an IPv4 address without a port).
 
 ## `nfs` — NAS paths
 

@@ -4,6 +4,8 @@ Hardware **Yubikeys are the single root of trust**. The same physical keys provi
 
 Three hosts (`broadcast`, `ai`, `tci-cloud`) run the **online backend** instead: the same secret declarations are fetched from Proton Pass at run time. Everything about it, including what to do when a service has no secret after a boot, is under [The online backend (Proton Pass)](#the-online-backend-proton-pass).
 
+Two hosts also hold credentials that neither backend knows: `broadcast` and `broadcast-proxy` generate them on the box, or take them from a person's keyboard, and keep them under `/var/lib`. Those are listed, with their rotations, under [Made on the box, in no vault](#made-on-the-box-in-no-vault).
+
 ```mermaid
 flowchart TD
   YK["Yubikey(s)<br/>nano · dev · server · backup"] --> AGE["age-plugin-yubikey<br/>recipients (age1yubikey…)"]
@@ -74,7 +76,7 @@ Operationally: keep the host's recipient YubiKey plugged in; if it was missing a
 
 Declared in `hosts/_core/options.nix` (default `"offline"`, which is agenix; `true` means the same). Every secret-consuming block is gated on it (`config.calamoose._secretsEnabled`), so flipping it to `false` skips all secret registration, the agenix install, and the VM secret share.
 
-**Hosts with `enableSecrets = false`:** `openreturn`, `quorumcall`, `livedata`, and the keyless homelab guests `media`, `torrent`, `security` (they read host-decrypted files from `/run/hostsecrets` instead). `broadcast`, `ai` and `tci-cloud` use `"online"` (Proton Pass, next section; on tci-cloud that covers `admin_password` and `nix-github-token`, the GitHub token for its private flake input, so the box fetches that input itself). These build without needing a decryptable Yubikey present.
+**Hosts with `enableSecrets = false`:** `battlestation`, `livedata`, `openreturn`, `quorumcall`, the two public web boxes `cala-web` and `broadcast-proxy` (no YubiKey attached, and nothing from a vault is wanted on a box that faces the Internet), and the keyless homelab guests `media`, `torrent`, `security` (they read host-decrypted files from `/run/hostsecrets` instead). `broadcast`, `ai` and `tci-cloud` use `"online"` (Proton Pass, next section; on tci-cloud that covers `admin_password` and `nix-github-token`, the GitHub token for its private flake input, so the box fetches that input itself). These build without needing a decryptable Yubikey present.
 
 ---
 
@@ -115,7 +117,7 @@ What a fetch guarantees:
 
 Both are per secret, both only mean something on the online backend (agenix ignores them; an agenix consumer that needs its secret at boot orders itself after `agenix-rerun.service` instead).
 
-- `restartUnits` — units to restart when **this** secret's content changed, the first time it appears included. For services that read the file when they start (`LoadCredential=`): `multichat.service`, `chat-cards.service`, and `mailroomd.service` for broadcast's three stream keys. Only a unit that is active, starting or failed is restarted; one somebody stopped is left alone.
+- `restartUnits` — units to restart when **this** secret's content changed, the first time it appears included. For services that read the file when they start (`LoadCredential=`): `multichat.service`, `chat-cards.service` (the static services; once one of them runs as a mailroom plugin its unit is gone and its secret is no longer read from here, see [Made on the box, in no vault](#made-on-the-box-in-no-vault)), and `mailroomd.service` for broadcast's three stream keys. Only a unit that is active, starting or failed is restarted; one somebody stopped is left alone.
 - `optional = true` — a secret the host can run without: failing to fetch it is reported, but does not fail the fetch unit or a `failClosed` switch.
 
 Do **not** order such a service onto the fetch unit (`After=`/`Wants=`/`Requires=` on `proton-secrets-fetch.service`). With the cache its files are there before it starts and it must not wait for a slow first fetch; without the cache its first start fails on the missing file, its own restart policy retries, and the fetch restarts it as soon as the file is linked. `Wants=`/`Requires=` would also re-run the fetch on every restart of the service and throw its back-off away. A service that loads secrets this way needs a restart policy that does not give up, nothing more. The header of `modules/secrets/configuration.nix` has the long version.
@@ -128,7 +130,7 @@ A PAT **always expires** (one year at most) and can be deleted from the account.
 
 ### The sealed cache (`broadcast`)
 
-`services.proton-secrets.cache.enable = true` keeps a `systemd-creds`-encrypted copy of every secret in `/var/lib/proton-secrets-cache`, rewritten when a fetch read a different value, and restored at boot before any service starts. It is why the stream box comes up with its secrets after a power cut even when the internet, Proton or the PAT is not there: multichat and chat-cards start on the cached values at once, and the fetch verifies them when Proton answers.
+`services.proton-secrets.cache.enable = true` keeps a `systemd-creds`-encrypted copy of every secret in `/var/lib/proton-secrets-cache`, rewritten when a fetch read a different value, and restored at boot before any service starts. It is why the stream box comes up with its secrets after a power cut even when the internet, Proton or the PAT is not there: multichat and chat-cards start on the cached values at once, and the fetch verifies them when Proton answers. The cache holds what is declared as a `calamoose.secrets` entry and nothing else: a mailroom plugin's secrets are not in it.
 
 What that protects, honestly: the copies are encrypted with the host key, `/var/lib/systemd/credential.secret`, which is on the same unencrypted disk. That covers a copy of the cache directory leaving the box by itself (a backup, an rsync). It does **not** cover a stolen disk — but a stolen disk gives the vault away regardless, because the PAT on it opens the vault on its own. Two consequences to remember: the secrets now exist at rest on `broadcast`, and a secret rotated or revoked in Proton stays usable from the cache until the next successful fetch replaces it.
 
@@ -167,6 +169,55 @@ Meanwhile, on `broadcast` the services run on the cached values. A file that is 
 **Rotating a secret:** change it in Proton Pass, then `proton-secrets refresh` (a switch or a reboot fetches too). The consumers in its `restartUnits` are restarted.
 
 **Passwords:** `users.users.<name>.hashedPasswordFile` may point at an online secret because every online host has `users.mutableUsers = true`: NixOS then applies the file only to an account that has no `/etc/shadow` entry yet, and leaves an existing entry alone. So the secret seeds the password of an account that is created while the file is readable, and never changes one afterwards (see [[ISO & Installer|ISO-Installer]] for `hub`'s password of record). On `ai` it never applies: the root is a tmpfs that keeps no `/etc/shadow`, so every boot creates the accounts anew, before the file exists, and `hub` has no password there (console autologin, `sudo` without one). With `mutableUsers = false` the account would be locked after every boot, since the file is not there yet when the boot-time activation applies passwords; the facade warns at evaluation time about that combination.
+
+---
+
+## Made on the box, in no vault
+
+`broadcast` and `broadcast-proxy` hold credentials that are neither agenix files nor Proton Pass items. They are generated on the box at a first start, typed in by a person, or copied once between the two boxes, and they live under `/var/lib` on the box's own disk. None of them is in this repository (only the two WireGuard **public** keys are, in `settings.nix`), none is in a vault, and none is backed up by anything in this flake.
+
+| Where | Host | What | Made by |
+|-------|------|------|---------|
+| `/var/lib/mailroom-secrets` (root, `0700`) | `broadcast` | `api-token` (the dashboard token), `ingest-<name>` (one password per ingest), `proxy-token` (what mailroomd takes from the broadcast proxy; only with `calamoose.mailroom.proxy.enable`) | `mailroom-secrets.service`, once, before the mailroom units start; a file that exists is never rewritten |
+| `/var/lib/wireguard/mailroom.key` (root only) | both | This end's WireGuard private key | The WireGuard unit of `modules/mailroom-tunnel`, at its first start |
+| `/var/lib/mailroom/plugins/<id>` | `broadcast` | What is installed of a mailroom plugin, its settings, and its secrets (`<id>/secrets`, one file per secret, mode `0600`) | mailroomd, from what is typed on the dashboard's Plugins page |
+| `/var/lib/private/mailroom-plugins/<id>` | `broadcast` | What the plugin itself keeps (multichat: the giveaway and the rotated Twitch token) | The plugin; for a moved static service first `mailroom-plugins-adopt.service`, which copies the old data directory |
+| `/var/lib/mailroom-proxy` (`0700`, user `mailroom-proxy`) | `broadcast-proxy` | `users.json` (the gateway's accounts: name, scrypt password hash, admin or not, the authenticator secret where there is one), `sessions.json` (hashes of the session tokens), `guard.json` (locks and failure counts), `secret.key` (signs the "known browser" cookies and the forms), `upstream-token` (a copy of `broadcast`'s `proxy-token`), `log/` | The gateway and its CLI, `sudo mailroom-proxy …` |
+| `/var/lib/caddy` | `broadcast-proxy` | The certificate and the Let's Encrypt account | Caddy; it gets both again by itself |
+
+**The gateway's accounts** exist only on `broadcast-proxy` and only through `sudo mailroom-proxy user …` over SSH: the gateway has no web page that makes, removes or re-keys one, and a password is typed at a prompt, read from stdin or generated, never an argument. An account is a full operator of the stream (mailroomd has no roles for the stream itself; only managing plugins takes an account that is an admin on the gateway), and so is root on that box, which holds the upstream token. The commands are in [[Common Tasks|Common-Tasks]].
+
+**The upstream credential** is one value in two places: `broadcast` generates it (`/var/lib/mailroom-secrets/proxy-token`) and mailroomd accepts it from the proxy's tunnel address alone; the gateway presents its copy (`/var/lib/mailroom-proxy/upstream-token`). It is copied once, through a pipe, so that it is never on a screen or in a shell history:
+
+```bash
+ssh hub@10.2.10.2 sudo mailroom-ctl proxy-token | ssh hub@<proxy ipv4> sudo mailroom-proxy upstream-token
+```
+
+**A plugin's secrets leave Proton Pass's care.** A mailroom plugin does not read Proton Pass: its secrets are typed on the dashboard and kept by mailroomd as plain files, in the clear on the same disk that holds the sealed cache and the PAT, and in any backup of that directory. For the three services that can be moved to a plugin (`calamoose.mailroom.plugins.replaceStatic`) these are the items of the `Cala-M-OS` vault to type, each item's field `secret`:
+
+| Proton Pass item | Plugin | Its secret field |
+|------------------|--------|------------------|
+| `youtube-api-key` | Multichat | YouTube API key |
+| `twitch-client-secret` | Multichat | Twitch client secret |
+| `twitch-refresh-thecompanyinc` | Multichat | Twitch refresh token (seed) |
+| `cardsight-api-key` | Chat Cards | CardSight AI API key |
+| `pricecharting-token` | Chat Cards | PriceCharting API token |
+
+Cobblemon Overlay has none. After the move a value rotated in Proton Pass has to be typed again on the plugin's card; `proton-secrets refresh` does not reach it. The five declarations stay in the streamer profile, and are still fetched, until a later change removes them (the header of `hosts/broadcast/configuration.nix`, "Moving multichat, chat-cards and cobblemon-overlay to plugins", step 4).
+
+**Rotations** (each from the header of `hosts/broadcast-proxy/configuration.nix`, "Rotating", or of `modules/mailroom`):
+
+| What | How |
+|------|-----|
+| The upstream credential | On `broadcast`, off air: `sudo rm /var/lib/mailroom-secrets/proxy-token`, then `sudo systemctl restart mailroom-secrets mailroomd`, then the copy line above. In between every request through the gateway ends in its page about the credential; the people signed in stay signed in |
+| A gateway account's password | On `broadcast-proxy`: `sudo mailroom-proxy user passwd <name>`. It ends that account's sessions, forgets its known browsers and prints a new device link |
+| The key behind the "known browser" cookies | On `broadcast-proxy`: `sudo mailroom-proxy rotate-key`. Every browser is unknown again; sessions stay |
+| A WireGuard key, one box at a time | `sudo rm /var/lib/wireguard/mailroom.key`, `sudo systemctl restart wireguard-wg-mailroom-key wireguard-wg-mailroom`, `sudo mailroom-tunnel-key`, then the new public key into `settings.nix` and both hosts deployed again. The tunnel is down from the restart until both run the new configuration |
+| The dashboard token or an ingest password | On `broadcast`, off air: `sudo rm /var/lib/mailroom-secrets/api-token` (or `ingest-<name>`), then `sudo systemctl restart mailroom-secrets mailroomd` (for an ingest password: `mailroom-secrets mailroom-auth`) |
+| A plugin's secret | On the dashboard: the plugin's card, save the new value |
+| The gateway's certificate | Nothing: Caddy renews it |
+
+**What a reinstall loses.** Reinstalling `broadcast-proxy` wipes `/var/lib` with the disk: the accounts, sessions and logs, the upstream token and the tunnel key are gone, and the bring-up in the host's header is done again (a new public key into `settings.nix`, the token copy, the first account). On `broadcast` the rows above are on that box's disk and nowhere else. Its generated tokens and its tunnel key can be made again (new values to hand out, a new public key to commit); a plugin's settings, secrets and data cannot, so back up `/var/lib/mailroom/plugins` and `/var/lib/private/mailroom-plugins`.
 
 ---
 
@@ -225,4 +276,4 @@ The ISO forces sshd up and authorizes the two `sk-ssh-ed25519` (Yubikey-resident
 
 ## Summary
 
-Encrypt to 2–4 Yubikey recipients (nano + backup always; dev/server where relevant) → decrypt at activation into `/run/agenix` → gate everything on `calamoose.enableSecrets` → fan out to guests over read-only virtiofs at `/run/hostsecrets`. SSH and GPG ride the same hardware keys. The three online hosts fetch the same declarations from Proton Pass into `/run/proton-secrets` instead: a retrying unit at boot, the activation at every switch, and on `broadcast` a sealed cache restored before anything starts.
+Encrypt to 2–4 Yubikey recipients (nano + backup always; dev/server where relevant) → decrypt at activation into `/run/agenix` → gate everything on `calamoose.enableSecrets` → fan out to guests over read-only virtiofs at `/run/hostsecrets`. SSH and GPG ride the same hardware keys. The three online hosts fetch the same declarations from Proton Pass into `/run/proton-secrets` instead: a retrying unit at boot, the activation at every switch, and on `broadcast` a sealed cache restored before anything starts. The broadcast proxy's accounts and token, the tunnel keys, mailroom's own tokens and the secrets of mailroom plugins are outside both backends: made on the box and kept under `/var/lib`.

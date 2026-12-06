@@ -99,14 +99,17 @@
 # `mailroom-proxy <command> --help` has the rest.
 #
 # ── An account here is a full operator of the stream ────────────────────────
-# mailroomd knows no roles. Whoever signs in here goes live and ends the
-# show, changes scenes and destinations, reads the guests' keys and the
-# obs-websocket password, sets plugin secrets, and opens the OBS desktop:
-# mouse and keyboard in OBS on broadcast, its scripts and file dialogs
-# included. "Admin" on the gateway adds one thing only, the gateway page's
-# view of everybody's activity, sessions and locks. So an account is given to
-# people who would be handed the stream anyway, and root on this box (it holds
-# the upstream token) is as much.
+# mailroomd knows no roles for the stream. Whoever signs in here goes live and
+# ends the show, changes scenes and destinations, reads the guests' keys and
+# the obs-websocket password, starts and stops plugins, and opens the OBS
+# desktop: mouse and keyboard in OBS on broadcast, its scripts and file
+# dialogs included. "Admin" on the gateway adds two things: the gateway
+# page's view of everybody's activity, sessions and locks, and managing
+# plugins on the dashboard (install, update, remove, their settings and
+# secrets: services.mailroom.plugins.proxyAdminOnly on broadcast, mailroom's
+# default). So an account is given to people who would be handed the stream
+# anyway, and root on this box (it holds the upstream token and makes admins)
+# is as much.
 {
   inputs,
   cala-m-os,

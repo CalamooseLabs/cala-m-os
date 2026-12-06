@@ -25,7 +25,8 @@
 
   # Allow any wheel user to change configuration. Skipped when there is no
   # checkout: hosts deployed remotely (nixos-anywhere / --target-host, e.g.
-  # cala-web) have no /etc/nixos, and a failing snippet fails the whole switch.
+  # cala-web and broadcast-proxy) have no /etc/nixos, and a failing snippet
+  # fails the whole switch.
   system.activationScripts.setPermissions = ''
     if [ -d /etc/nixos ]; then
       # Set ownership to root:wheel

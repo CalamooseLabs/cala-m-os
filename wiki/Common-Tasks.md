@@ -131,7 +131,108 @@ Details: [[MicroVMs|MicroVMs]].
 calamoose.enableSecrets = false;   # build without Yubikey-decryptable secrets
 ```
 
-Default is `true`. Currently `false` on `openreturn`, `quorumcall`, `livedata`; `broadcast`, `ai` and `tci-cloud` set `"online"` instead (Proton Pass, see [[Secrets & Security|Secrets-and-Security]]).
+Default is `"offline"` (agenix; `true` means the same). Currently `false` on `battlestation`, `livedata`, `openreturn`, `quorumcall`, `cala-web` and `broadcast-proxy` (and on the homelab guests `media`, `torrent`, `security`); `broadcast`, `ai` and `tci-cloud` set `"online"` instead (Proton Pass, see [[Secrets & Security|Secrets-and-Security]]).
+
+---
+
+## Deploy the broadcast proxy
+
+`broadcast-proxy` is never rebuilt on the box: it takes the private `mailroom` input, holds no GitHub token, and has 1 GB of RAM. From devbox, in `/etc/nixos`, as root (only root's nix holds the token; `--preserve-env=SSH_AUTH_SOCK` lets root's ssh use your agent's YubiKey key):
+
+```bash
+sudo --preserve-env=SSH_AUTH_SOCK nixos-rebuild switch --flake .#broadcast-proxy \
+  --target-host hub@<ipv4> --sudo
+```
+
+Never `--build-host`: that makes the box build. A switch signs nobody out. The first install (nixos-anywhere from Hetzner's Rescue system, with `--build-on local`), the bring-up of the tunnel, the credential and the first account, and a reinstall are in the header of `hosts/broadcast-proxy/configuration.nix`.
+
+---
+
+## The sign-in gateway: accounts, locks, log
+
+Everything is `sudo mailroom-proxy …` on `broadcast-proxy`, over SSH (`ssh hub@<ipv4>`; one YubiKey touch per connection). `sudo mailroom-proxy status` is the first thing to run when something is off: the daemon, whether `broadcast` answers and takes the token, the accounts, the logs. `mailroom-proxy <command> --help` has every flag.
+
+**Add an account.** The prompts need a terminal, so log in first or use `ssh -t`:
+
+```bash
+sudo mailroom-proxy user add <name>            # asks for the password twice (12 characters or more)
+sudo mailroom-proxy user add <name> --generate # makes the password and prints it once
+sudo mailroom-proxy user add <name> --totp     # also sets up an authenticator code (QR code, one current code to confirm)
+sudo mailroom-proxy user add <name> --admin    # an admin: sees everybody on the gateway's page, and may manage plugins on the dashboard
+```
+
+The command ends with a device link, good once and for 10 minutes: opened in the person's browser it makes that browser a known one. An account is a **full operator of the stream**, admin or not (go live, end the show, scenes, destinations, the guests' keys, the OBS desktop); give one to people who would be handed the stream anyway. An admin adds two things: the gateway page's view of everybody's activity, sessions and locks, and managing plugins on the dashboard (`user admin <name> on|off` changes it; the first account is an admin whatever is asked). `user list` shows who has one, `user passwd <name>` sets a new password (and ends that account's sessions), `user disable <name>` shuts an account and ends its sessions (`enable` opens it, `del` removes it), `user device <name>` prints a new device link.
+
+**Unlock an address.** Five wrong passwords within 15 minutes lock an address out of signing in for one minute, and every further lock within 24 hours lasts twice as long, up to an hour:
+
+```bash
+sudo mailroom-proxy locks                    # what the guard has locked
+sudo mailroom-proxy unlock <address|name>    # lifts one lock (--all: every one)
+sudo mailroom-proxy user device <name>       # or: a one-time link that gets the person in during a lock
+```
+
+**See and end sessions.**
+
+```bash
+sudo mailroom-proxy sessions [<name>]        # who is signed in, from where, with each session's ID
+sudo mailroom-proxy revoke --id <ID>         # ends one session at once (revoke <name>: all of one account; revoke --all: everybody)
+```
+
+**Read the log.**
+
+```bash
+sudo mailroom-proxy log --follow             # sign-ins, sessions, locks and what people changed, as it happens
+sudo mailroom-proxy log --user <name> --since 2h
+sudo mailroom-proxy log --address <address> --stream attempts
+journalctl -u mailroom-proxy                 # sign-ins, account changes and actions, where the service user cannot rewrite them
+```
+
+The logs are JSON lines in `/var/lib/mailroom-proxy/log`, in four streams (`security`, `actions`, `attempts`, `requests`), 90 days and 272 MB at most. Caddy writes no access log for the site (`journalctl -u caddy` has its errors); SSH logins to the box are in `journalctl -u sshd`. Admins see the same on the gateway's page, `https://mailroom.thecompany.inc/_proxy/`.
+
+Where the accounts and the token are kept, and how each is rotated: [[Secrets & Security|Secrets-and-Security]].
+
+---
+
+## Mailroom plugins on broadcast
+
+A mailroom plugin is a small server beside mailroom that is installed, configured, started, stopped, updated and removed on the dashboard's **Plugins** page, with no rebuild of `broadcast`. The list is the `mailroomPlugins` output of `github:CalamooseLabs/antlers` (Multichat, Chat Cards, Cobblemon Overlay). The header of `hosts/broadcast/configuration.nix` ("Plugins" and "Moving multichat, chat-cards and cobblemon-overlay to plugins") is the full text; this is the short form.
+
+### Install a plugin
+
+1. Off air. On the dashboard: **Plugins**, "Fetch list" ("Refresh list" from then on; the list never refreshes by itself).
+2. **Install** on the plugin's card. Type its secrets in the dialog and leave "More secrets" and "Advanced" as they are: mailroomd fills in this host's settings, port and LAN switch from `modules/mailroom/plugin-defaults.nix`.
+3. The plugin is built on the box (nix, from GitHub and cache.nixos.org): minutes, 30 at most, and it needs the Internet.
+
+While the static service of the same name still runs, the install ends **stopped** and a Start is refused: the port belongs to the static service. Through the broadcast proxy, installing, updating, removing and saving settings or secrets take an account that is an admin there; every account may start, stop and restart a plugin. A plugin's version is antlers', not this flake's lock: "Update to …" on its card, after "Refresh list".
+
+### Move a static service to its plugin
+
+One service at a time, off air, in this order: `cobblemon-overlay`, `chat-cards`, `multichat` last. Read "What it costs" in the host's header first: the service's secrets and settings leave Proton Pass and this repository and become state on the box.
+
+1. Install the plugin as above, with its secrets typed from Proton Pass (the table is in [[Secrets & Security|Secrets-and-Security]]). It ends stopped. For multichat, note the pool down: `multichat giveaway status --port 8081`.
+2. Add the id to the list in `hosts/broadcast/configuration.nix`, commit and push, and switch on the box:
+
+   ```nix
+   calamoose.mailroom.plugins.replaceStatic = ["cobblemon-overlay"];
+   ```
+
+   ```bash
+   cd /etc/nixos && git pull
+   sudo nixos-rebuild switch --flake .#broadcast
+   ```
+
+   The switch stops the static unit for good and runs `mailroom-plugins-adopt.service`, which copies the service's data directory to `/var/lib/private/mailroom-plugins/<id>` and never touches the original. Check:
+
+   ```bash
+   systemctl status <id>                              # "Unit <id>.service could not be found."
+   journalctl -u mailroom-plugins-adopt -b            # "<id>: copied … to /var/lib/private/mailroom-plugins/<id>"
+   sudo ls -A /var/lib/private/mailroom-plugins/<id>  # the service's files, and .adopted-from-static
+   ```
+
+   A failed adoption names its cause in that log and has copied all or nothing; with the cause gone, `sudo systemctl start mailroom-plugins-adopt`. The plugin cannot start before that unit has run well.
+3. **Start** on the plugin's card, then `sudo mailroom-ctl status` ("overlays 7 of 7 pages answer"). The seven overlays in OBS are the same before and after: they stay configured in `modules/mailroom`, and the plugin's own show on the dashboard as "shadowed by the host configuration".
+
+The per-service checks, the way back (stop the plugin **first**, then take the id out and switch) and the clean-up that follows later are in the host's header.
 
 ---
 
@@ -142,5 +243,8 @@ Default is `true`. Currently `false` on `openreturn`, `quorumcall`, `livedata`; 
 | `getEnv`/impure eval error during install | Missing `--impure` (needed because the flake reads `INITIAL_INSTALL_MODE`) |
 | Eval fails on a VM host referencing a device | A `devices/<dev>/` dir is missing for a name in some guest's `devices` (`host-imports.nix`/guest import resolves the path) |
 | Secret path is null | `calamoose.enableSecrets = false` on that host, or the secret isn't registered in a bundle `default.nix` |
+| Evaluating `.#broadcast` or `.#broadcast-proxy` cannot fetch the `mailroom` input | Not run as root on a host that holds the GitHub token (`modules/nix-github-token`): the input is private. `broadcast-proxy` is evaluated on devbox only |
+| `https://mailroom.thecompany.inc/` shows "The broadcast box does not answer" | The tunnel is down or `broadcast` is off; `sudo mailroom-proxy status` and `sudo wg show wg-mailroom` on the proxy say which end. The LAN dashboard and a running show carry on |
+| A plugin on `broadcast` installs but will not start | Its static service still holds the port: the id is not in `calamoose.mailroom.plugins.replaceStatic` yet (above) |
 | `non-vm.nix` applied to a VM | `machine_type` typed lowercase `"vm"` — use `"VM"` exactly (the guard is case-sensitive) |
 | Persona indicator missing in waybar | Host is single-user, so `userSwitching.enable` is false (expected) |

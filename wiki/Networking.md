@@ -44,6 +44,8 @@ The **studio** subnet **`10.2.10.0/26`** holds the live-broadcast rig:
 
 Everything else of mailroom's stays on loopback, except OBS's own websocket (`4460/tcp`), which listens on every interface and is deliberately not opened.
 
+The last three rows hold whether the service behind the port is the static one or its mailroom plugin. A plugin cannot open a firewall port, so `modules/mailroom` opens the three by number for the plugins (`services.mailroom.plugins.openPorts` for `8081` and `8787`, `openPortsFrom` for `8082` from `10.2.10.3/32`), next to the rules the static services make for themselves until they are moved. Moving a service with `calamoose.mailroom.plugins.replaceStatic` therefore changes nothing in this table.
+
 That table is the LAN. `broadcast` has one more interface, the WireGuard tunnel to the broadcast proxy, and through it only `8740/tcp` is reachable, from the proxy's address alone (see [The broadcast tunnel](#the-broadcast-tunnel)).
 
 The **tunnel** subnet **`10.3.10.0/30`** is the WireGuard link between the broadcast proxy and `broadcast`. It has no gateway and no DHCP, and nothing is routed behind either address:
@@ -52,6 +54,8 @@ The **tunnel** subnet **`10.3.10.0/30`** is the WireGuard link between the broad
 |---------|-----------|
 | `10.3.10.1` | the broadcast proxy (the public server; WireGuard listens on `51820/udp` there) |
 | `10.3.10.2` | broadcast (dials the proxy; opens no port for the tunnel) |
+
+The broadcast proxy is the host `broadcast-proxy`, a Hetzner Cloud server with a public IPv4 (`broadcastProxy.endpoint` in `settings.nix`, `null` until the bring-up fills it in). What it opens to the Internet is in [The broadcast proxy](#the-broadcast-proxy).
 
 A separate **`10.1.10.0/24`** segment is used by the `livedata` guests (`openreturn` `10.1.10.41`, `quorumcall` `10.1.10.42`, gateway `10.1.10.1`) via per-guest `ipOverride`/`gatewayOverride`/`dns`.
 
@@ -74,6 +78,7 @@ flowchart TD
 
 - **Default workstation:** NetworkManager on (`non-vm.nix`, `mkDefault`). WiFi credentials come from agenix `.nmconnection` secrets in `modules/wifi`. See [[Secrets & Security|Secrets-and-Security]].
 - **`lanstation`:** forces `networking.networkmanager.enable = lib.mkForce false` and uses static interface config across its NICs (`10.10.10.41`–`44`).
+- **Hetzner Cloud hosts** (`tci-cloud`, `cala-web`, `broadcast-proxy`): `machines/modules/hetzner-cloud` turns NetworkManager off and configures systemd-networkd for Hetzner's routed network (IPv4 over DHCP until the host sets `calamoose.hetznerCloud.ipv4Address`, IPv6 only once it sets `ipv6Address`). See [[Machines|Machines]].
 - **VM hosts:** use systemd-networkd with macvtap bridges (below).
 - **Firewall:** `networking.firewall.enable = true` in `_core`; modules open the ports they need (e.g. `cala-caddy` opens 80/443; tailscale trusts `tailscale0`). Ports are opened on every interface; the one interface that must not get them, the broadcast tunnel, has chains of its own ahead of the firewall (below).
 
@@ -141,9 +146,45 @@ What the fence does not cover: the iptables jumps are first when they are added,
 
 ---
 
+## The broadcast proxy
+
+`broadcast-proxy` is the public address of `broadcast`'s dashboard: `https://mailroom.thecompany.inc/` (`broadcastProxy.domain`). `modules/mailroom-proxy` wires three units on it: Caddy, the sign-in gateway `mailroom-proxyd` (`services.mailroom-proxy`, from the private `mailroom` flake input) and the proxy end of the tunnel above.
+
+```mermaid
+flowchart LR
+  B["browser"] -->|"https · 443/tcp"| C["Caddy"]
+  C -->|"unix socket<br/>/run/mailroom-proxy/http.sock"| G["mailroom-proxyd<br/>user mailroom-proxy"]
+  G ==>|"wg-mailroom<br/>http://10.3.10.2:8740"| M["mailroomd<br/>on broadcast"]
+```
+
+**What it opens to the Internet.** The host firewall opens these and nothing else, and a Hetzner Cloud Firewall attached to the server has to pass the same four:
+
+| Port | Service |
+|------|---------|
+| `22/tcp` | sshd (keys only) |
+| `80/tcp` | Caddy: Let's Encrypt's challenge and the redirect to https |
+| `443/tcp` | Caddy: the site, HTTP/1.1 and HTTP/2 |
+| `51820/udp` | WireGuard (`broadcastProxy.port`): `broadcast` dials in from an address that changes, so the source cannot be narrowed |
+
+`443/udp` stays closed: the mailroom module turns HTTP/3 off for Caddy as a whole (`servers { protocols h1 h2 }`), and the module does not set `services.caddy.openFirewall`, which would open it.
+
+**How a request travels.**
+
+1. Caddy ends https for the one name (the certificate is Let's Encrypt's, got and renewed by Caddy) and hands each request to the daemon over `/run/mailroom-proxy/http.sock`. The socket is `0660` with the group `mailroom-proxy`, and Caddy's user is in that group: no other user on the box, and nothing on the network, can talk to the daemon. Caddy writes no access log for the site.
+2. `mailroom-proxyd` answers only for the public name. Without a session a request gets the sign-in page. With one, the request goes on to `http://10.3.10.2:8740` with the upstream token and the account's name added.
+3. mailroomd on `broadcast` accepts that token from `10.3.10.1` alone and lists the public name in `services.mailroom.api.allowedHosts` (both set by `calamoose.mailroom.proxy.enable`).
+
+**What the gateway may reach.** The way out is closed twice. The unit `mailroom-proxy.service` may send to loopback and to `10.3.10.2` and nowhere else (`IPAddressAllow` with `IPAddressDeny=any`: no DNS, nothing on the Internet), and the tunnel's fence lets only the user `mailroom-proxy` open connections into the tunnel, and only to tcp `8740`. Through the tunnel the box therefore reaches mailroom's dashboard and API and nothing else on `broadcast`: not sshd, not the ingests, not the obs-websocket gateway, not the chat and overlay ports. The stream's feeds and the remote-control apps do not come this way: they go to `broadcast` directly, on the LAN or through what the studio's router forwards.
+
+To look, on the proxy: `sudo mailroom-proxy status` (the daemon, whether `broadcast` answers and takes the token), `sudo wg show wg-mailroom`, `journalctl -u caddy` (errors only) and `journalctl -u mailroom-proxy`. The runbook is the header of `hosts/broadcast-proxy/configuration.nix`; the day-to-day commands are in [[Common Tasks|Common-Tasks]].
+
+---
+
 ## Reverse proxy & TLS
 
 `cala-caddy` fronts services with TLS; `cala-certs` issues a `*.calamooselabs.com` wildcard via Cloudflare DNS-01. Guests that serve behind Caddy get the cert over a virtiofs `acmecerts` share. See [[Services|Services]].
+
+The two Hetzner web hosts do not use `cala-caddy` or `cala-certs`: `cala-web` and `broadcast-proxy` run nixpkgs' `services.caddy`, which gets a Let's Encrypt certificate per name by itself (the account e-mail is `globals.defaultEmail`). On `broadcast-proxy` the virtual host comes from the mailroom flake's proxy module; see [The broadcast proxy](#the-broadcast-proxy).
 
 ---
 
@@ -164,6 +205,9 @@ What the fence does not cover: the iptables jumps are first when they are added,
 | Static IP table | `settings.nix` → `cala-m-os.ip` |
 | Broadcast tunnel: addresses, port, endpoint, public keys | `settings.nix` → `cala-m-os.ip.tunnel`, `cala-m-os.broadcastProxy` |
 | Broadcast tunnel: interface and firewall rules | `modules/mailroom-tunnel` |
+| Broadcast proxy: Caddy, the gateway, its upstream | `modules/mailroom-proxy` (runbook: the header of `hosts/broadcast-proxy/configuration.nix`) |
+| Broadcast: what the gateway may do on mailroomd | `modules/mailroom` → `calamoose.mailroom.proxy.enable` |
+| Broadcast: firewall ports of the plugins | `modules/mailroom` → `services.mailroom.plugins.openPorts` / `openPortsFrom` |
 | Subnet prefix | `settings.nix` → `networking.prefixLength` ("26") |
 | macvtap network name | `settings.nix` → `networking.network-name` ("10-macvtap") |
 | WiFi/VPN credentials | `modules/wifi`, `modules/vpn` (agenix) |
