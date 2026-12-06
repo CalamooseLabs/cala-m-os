@@ -116,13 +116,15 @@
 #   install needs no deploy step, and the bundle needs no GitHub fetch of its
 #   own (the ~2 GB source travels inside the system closure). Whatever the pin
 #   moves to gets its first full build ON THIS BOX — and the public co-op code
-#   (new in mod 1.0.21; the pin now carries 1.0.22, the go-live round) its
-#   first real play: watch that build, and walk the player flow once yourself
-#   before the address circulates. The same pipeline was run once off the box
-#   for 1.0.22 (gradle build, then build_mrpack.py --profile server --cache
-#   --out-dir) and the bundle it made booted: 107 mods, no function, tag or
-#   mixin error. That proves the source builds and loads, not that THIS box's
-#   first build goes through.
+#   (new in mod 1.0.21; 1.0.22 was the go-live round, and on 2026-12-06 it is
+#   what the pin names, until the 1.0.23 merge moves it) its first real play:
+#   watch that build, and walk the player flow once yourself before the address
+#   circulates. The same pipeline was run once off the box for 1.0.22 (gradle
+#   build, then build_mrpack.py --profile server --cache --out-dir) and the
+#   bundle it made booted: 107 mods, no function, tag or mixin error. That
+#   proves the source builds and loads, not that THIS box's first build goes
+#   through. 107 counts the sorter, which 1.0.23 drops (below); no 1.0.23
+#   bundle had been booted anywhere as of 2026-12-06.
 #     ssh hub@5.78.214.170 'journalctl -fu tci-bundle-build'   # the first build also
 #                                                   # downloads Maven/Modrinth/Fabric deps
 #     ssh hub@5.78.214.170 sudo tci-bundle status   # pinned source, live link, pin, bundles
@@ -149,20 +151,46 @@
 #   content (an item, a block, an entity, a sound) forces the reinstall after
 #   all. Publish the new pack with every release anyway: an old client is
 #   admitted, it is not updated.
-#   1.0.22 adds no registry entry, payload or language key of the mod's own, so
-#   that still holds. What an OLDER pack gets from a 1.0.22 server is everything
-#   the server decides: gift Pokémon locked until the previous town's badge, the
-#   closed Battle Frontier and its COMING SOON card, the professor's call, the
-#   Circlet's EV sharing, the candy EV screen and the EV-yield readout. What it
-#   does NOT get is client-side: the repaired graphics selector, the 75 % volume
-#   default and the Inventory Sorting button and key. The 1.0.22 bundle carries
-#   the Inventory Sorting mod (the sort runs on the server): a client without
-#   the jar still joins — the mod registers nothing, only three payloads — and
-#   middle- or double-click on an empty slot still sorts for it. Its command
-#   `/invsort downloadBlacklist` is open to every player and CRASHES a
-#   dedicated server (it runs client code); the mod replaces that command with
-#   a refusal (compat/InventorySorterGuard). Never ship that jar to this box
-#   with a mod build older than 1.0.22.
+#   1.0.22 and 1.0.23 add no registry entry, payload or language key of the
+#   mod's own, so that still holds. What an OLDER pack gets from a 1.0.22 server
+#   is everything the server decides: gift Pokémon locked until the previous
+#   town's badge, the closed Battle Frontier and its COMING SOON card, the
+#   professor's call, the Circlet's EV sharing, the candy EV screen and the
+#   EV-yield readout; from a 1.0.23 server also Lan's fix (the analyst on the
+#   mezzanine of the Company's Hua Zhan City branch office stops hailing a
+#   player who beat her or paid her 80 CD bow-out into a page with both
+#   buttons locked and no way out; Yan at the same office's door had the same
+#   trap after his 150 CD bow-out and is fixed the same way) and the rewrite of
+#   Ludwig, the Jigglypuff on the wool house roof. In a world placed before
+#   1.0.23 these NPCs keep their old pages until the world is recycled: Lan
+#   and Yan stop hailing there too (that part is in the jar), but a player who
+#   paid either bow-out and talks to them can still get stuck (mod wiki:
+#   Development-Multiplayer-Server, Known limits). All three were played on a
+#   dev server with a client on 2026-12-06; not on this box. What an older pack does NOT get is client-side: the repaired
+#   graphics selector, the 75 % volume default and, on 1.0.22 only, the
+#   Inventory Sorting button and key.
+#   Inventory Sorting was in 1.0.22 alone. The 1.0.22 bundle carries it (the
+#   sort runs on the server): a client without the jar still joins — the mod
+#   registers nothing, only three payloads — and middle- or double-click on an
+#   empty slot still sorts for it. Its command `/invsort downloadBlacklist` is
+#   open to every player and CRASHES a dedicated server (it runs client code);
+#   the mod answers it with a refusal (compat/InventorySorterGuard, from mod
+#   commit bc18ee44, an ancestor of every 1.0.22 rev this repo has pinned).
+#   Hence the 1.0.22 rule, history once the pin is on 1.0.23: never ship that
+#   jar to this box with a mod build older than 1.0.22. 1.0.23 (2026-12-06, the
+#   owner's call: a poor sort, and its P key is also Cobblemon's summary key in
+#   this pack and got in the way of opening the party) takes the sorter, its
+#   blacklist config and the guard out of every pack, and so out of the bundle,
+#   which is curated from the pack's mod list: a 1.0.23 server has no /invsort
+#   and sorts nothing. That moves no floor (the sorter added no registry
+#   entry). A 1.0.22 pack still carries the jar; on a 1.0.23 server it should
+#   join and play, its button, P key and click sorts doing nothing — its
+#   payloads reach a server that never registered them and are dropped
+#   (reasoned from Fabric's codec fallback, NOT tested) — and its P key keeps
+#   getting in the way until the player installs the 1.0.23 pack (a new
+#   instance, as for every pack update). A 1.0.23 pack on a 1.0.22 server (a
+#   `tci-bundle use` rollback, say) is a pack without the jar, as above: it
+#   joins and the click sorts still run there. Equally untried.
 #   Hetzner side (outside this repo): the Cloud Firewall, if one is attached,
 #   must pass TCP 22, 25565 and 25600-25629 (sshd, the hub, and one port per
 #   provisionable world, up to 25600 + maxProvisioned - 1). The event's rule
