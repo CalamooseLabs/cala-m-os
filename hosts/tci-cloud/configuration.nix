@@ -116,8 +116,8 @@
 #   install needs no deploy step, and the bundle needs no GitHub fetch of its
 #   own (the ~2 GB source travels inside the system closure). Whatever the pin
 #   moves to gets its first full build ON THIS BOX — and the public co-op code
-#   (new in mod 1.0.21; 1.0.22 was the go-live round, and on 2026-12-06 it is
-#   what the pin names, until the 1.0.23 merge moves it) its first real play:
+#   (new in mod 1.0.21; 1.0.22 was the go-live round; since 2026-12-06 the pin
+#   names 1.0.23, the mod's merge commit 289f0035) its first real play:
 #   watch that build, and walk the player flow once yourself before the address
 #   circulates. The same pipeline was run once off the box for 1.0.22 (gradle
 #   build, then build_mrpack.py --profile server --cache --out-dir) and the
@@ -176,7 +176,7 @@
 #   open to every player and CRASHES a dedicated server (it runs client code);
 #   the mod answers it with a refusal (compat/InventorySorterGuard, from mod
 #   commit bc18ee44, an ancestor of every 1.0.22 rev this repo has pinned).
-#   Hence the 1.0.22 rule, history once the pin is on 1.0.23: never ship that
+#   Hence the 1.0.22 rule, history now that the pin is on 1.0.23: never ship that
 #   jar to this box with a mod build older than 1.0.22. 1.0.23 (2026-12-06, the
 #   owner's call: a poor sort, and its P key is also Cobblemon's summary key in
 #   this pack and got in the way of opening the party) takes the sorter, its
