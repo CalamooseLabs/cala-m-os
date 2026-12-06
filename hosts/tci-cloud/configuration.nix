@@ -116,15 +116,19 @@
 #   install needs no deploy step, and the bundle needs no GitHub fetch of its
 #   own (the ~2 GB source travels inside the system closure). Whatever the pin
 #   moves to gets its first full build ON THIS BOX — and the public co-op code
-#   (new in mod 1.0.21; 1.0.22 was the go-live round, and on 2026-12-06 it is
-#   what the pin names, until the 1.0.23 merge moves it) its first real play:
+#   (new in mod 1.0.21; 1.0.22 was the go-live round; since 2026-12-06 the pin
+#   names 1.0.23, the mod's merge commit 289f0035) its first real play:
 #   watch that build, and walk the player flow once yourself before the address
-#   circulates. The same pipeline was run once off the box for 1.0.22 (gradle
-#   build, then build_mrpack.py --profile server --cache --out-dir) and the
-#   bundle it made booted: 107 mods, no function, tag or mixin error. That
-#   proves the source builds and loads, not that THIS box's first build goes
-#   through. 107 counts the sorter, which 1.0.23 drops (below); no 1.0.23
-#   bundle had been booted anywhere as of 2026-12-06.
+#   circulates. The same pipeline was run off the box for 1.0.22 (gradle
+#   build, then build_mrpack.py --profile server --cache --out-dir) and again
+#   for the 1.0.23 pin on 2026-12-06 (from a git archive of 289f0035, with a
+#   fresh gradle home), and both bundles booted with no function, tag or mixin
+#   error: 107 mods on 1.0.22, 105 on 1.0.23 (the sorter and the kyrptconfig
+#   nested in it are gone, and so is /invsort). That proves the source builds
+#   and loads, not that THIS box's first build goes through. The 1.0.23 run's
+#   first try failed on HTTP 429 (Too Many Requests) from Maven Central while
+#   fetching the voxy build's dependencies, and a retry a minute later went
+#   through; if the box's build fails that way, `sudo tci-bundle build` again.
 #     ssh hub@5.78.214.170 'journalctl -fu tci-bundle-build'   # the first build also
 #                                                   # downloads Maven/Modrinth/Fabric deps
 #     ssh hub@5.78.214.170 sudo tci-bundle status   # pinned source, live link, pin, bundles
@@ -176,7 +180,7 @@
 #   open to every player and CRASHES a dedicated server (it runs client code);
 #   the mod answers it with a refusal (compat/InventorySorterGuard, from mod
 #   commit bc18ee44, an ancestor of every 1.0.22 rev this repo has pinned).
-#   Hence the 1.0.22 rule, history once the pin is on 1.0.23: never ship that
+#   Hence the 1.0.22 rule, history now that the pin is on 1.0.23: never ship that
 #   jar to this box with a mod build older than 1.0.22. 1.0.23 (2026-12-06, the
 #   owner's call: a poor sort, and its P key is also Cobblemon's summary key in
 #   this pack and got in the way of opening the party) takes the sorter, its
