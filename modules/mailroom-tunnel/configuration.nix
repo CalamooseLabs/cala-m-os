@@ -32,7 +32,17 @@
 #               connections to 10.3.10.2:8740 by the user "mailroom-proxy"
 #               only; a Caddy that was taken over, or any other process on
 #               that box, gets "no route to host".
-#   both        nothing is forwarded into or out of the tunnel.
+#   both        nothing is forwarded into or out of the tunnel, and the other
+#               end's tunnel address is reached through the tunnel or not at
+#               all (see below).
+#
+# The tunnel addresses are never routed anywhere else. While wg-mailroom does
+# not exist (its unit stopped for a switch, failed, or not yet started at
+# boot) the route to the other end's address is the host's default route: the
+# proxy's daemon would send the proxy token in clear towards Hetzner's gateway,
+# to whatever answers there for 10.3.10.2. So each end also refuses, on every
+# other interface, packets to the other end's tunnel address (rejected on the
+# way out) and from it (dropped on the way in).
 #
 # How it is built is in "The fence" below, with the reason for every rule.
 # To look at it on a box:
@@ -119,6 +129,9 @@
   };
 
   wg = cfg.interface;
+  # The other end's tunnel address: the only address this host sends to
+  # through the tunnel, and one it must never send to any other way.
+  otherAddress = net.${otherRole};
   keyFile = "/var/lib/wireguard/mailroom.key";
   dashboard = "${net.broadcast} --dport ${toString cfg.dashboardPort}";
 
@@ -148,12 +161,18 @@
   nftables = config.networking.firewall.backend == "nftables";
   ipv6 = config.networking.enableIPv6;
 
+  # One part of a dotted IPv4 address, 0 to 255 and without a leading zero.
+  # Anything else is a host name to wg, which it then tries to resolve: with
+  # WG_ENDPOINT_RESOLUTION_RETRIES=infinity a peer unit that holds up a switch
+  # and the boot for as long as no resolver answers.
+  octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+
   # A WireGuard public key as `wg pubkey` prints it: 32 bytes in base64.
   isKey = key: builtins.match "[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=" key != null;
 
   # ---- The fence, iptables ---------------------------------------------------
   # nixpkgs' firewall builds its chain nixos-fw from nothing at every start and
-  # reload, runs networking.firewall.extraCommands just before the chain's
+  # reload, runs networking.firewall.extraCommands immediately before the chain's
   # final "refuse", and only then hooks the chain into INPUT; its stop script
   # (which also runs when a reload fails) unhooks it and leaves the host open.
   # Rules of this module inside nixos-fw would have to be inserted above the
@@ -171,7 +190,18 @@
   # the tunnel is decided there, before nixos-fw and whatever else is in that
   # chain, and no packet on any other interface ever enters one of them: the
   # fence cannot take SSH on the LAN (or anything else) away.
-  # "First" is where the jump is put when it is added. nixpkgs' firewall and
+  # Two more first rules (IPv4 only) keep the other end's tunnel address off
+  # every other interface, for the time the tunnel interface does not exist
+  # (header, "What crosses it"):
+  #
+  #     OUTPUT  ! -o wg-mailroom -d <other end>/32  REJECT
+  #     INPUT   ! -i wg-mailroom -s <other end>/32  DROP
+  #
+  # They match no packet on the tunnel and no packet to or from any other
+  # address, so they cannot take anything else away either. They are verdicts
+  # in the built-in chain itself, not jumps: a jump into mailroom-tunnel-out
+  # would let the proxy's daemon out on the default route.
+  # "First" is where a rule is put when it is added. nixpkgs' firewall and
   # NAT modules only ever append to the built-in chains, so it stays first on
   # these two hosts. A tool that inserts rules of its own at the top later
   # (Docker does, in FORWARD) would be asked before the fence; neither host
@@ -185,16 +215,19 @@
   #   - rules the kernel or iptables refuses change nothing, and the chain is
   #     then replaced by a single DROP: nothing crosses there until a later
   #     run succeeds. The reason is on the unit's log (journalctl -u firewall).
-  #   - the jump is only added when it is missing, and never removed.
+  #   - the first rules (jumps and the two address rules) are only added when
+  #     they are missing, and never removed.
   #   - no step can end the firewall's own script (it runs under `sh -e`, and a
   #     firewall that stops half-way is an open host).
   # Nothing is undone in extraStopCommands, on purpose: the fence does not
   # depend on nixos-fw, so it keeps standing while the firewall is stopped or
   # after a reload that failed. (A host that drops this module keeps the three
-  # chains until its next boot; they name an interface that is gone.)
+  # chains and the two address rules until its next boot; they name an
+  # interface that is gone and an address nothing else uses.)
   # The last piece is on the interface: wireguard-wg-mailroom.service refuses
-  # to create it while a jump is missing (fenceCheck), so there is no tunnel
-  # without its fence, for example after a boot in which the firewall failed.
+  # to create it while one of the first rules is missing (fenceCheck), so
+  # there is no tunnel without its fence, for example after a boot in which
+  # the firewall failed.
   # The unit is then failed, with the missing rule in its log, and stays
   # failed: a firewall that did not start is a matter for a person. Once the
   # firewall is back, `systemctl start wireguard-wg-mailroom.target` brings the
@@ -206,34 +239,39 @@
   # skipped. Three failed starts within seconds, then start-limit-hit.
   fenceFunction = ''
     # ---- mailroom-tunnel: the fence around ${wg} (modules/mailroom-tunnel) ----
-    # mailroom_tunnel_chain <iptables|ip6tables> <chain> {<built-in chain> <-i|-o>}...
+    # mailroom_tunnel_chain <iptables|ip6tables> <chain>
     # replaces <chain> by the rules on stdin in one commit, or by a single DROP
-    # when they are refused, and makes the built-in chains jump to it first for
-    # packets on ${wg}. It never fails.
+    # when they are refused. It never fails.
     mailroom_tunnel_chain() {
       local ipt="$1" chain="$2" rules
-      shift 2
       rules=$(cat)
       if ! printf '*filter\n:%s - [0:0]\n%s\nCOMMIT\n' "$chain" "$rules" | "$ipt-restore" -w --noflush; then
         echo "mailroom-tunnel: $ipt refused the rules of $chain: the chain drops everything until a firewall reload succeeds" >&2
         printf '*filter\n:%s - [0:0]\n-A %s -j DROP\nCOMMIT\n' "$chain" "$chain" | "$ipt-restore" -w --noflush ||
           echo "mailroom-tunnel: $ipt could not close $chain either" >&2
       fi
-      while [ "$#" -ge 2 ]; do
-        "$ipt" -w -C "$1" "$2" ${wg} -j "$chain" 2>/dev/null ||
-          "$ipt" -w -I "$1" 1 "$2" ${wg} -j "$chain" ||
-          echo "mailroom-tunnel: $ipt could not hook $chain into $1" >&2
-        shift 2
-      done
+    }
+    # mailroom_tunnel_hook <iptables|ip6tables> <built-in chain> <rule>...
+    # makes <rule> the first rule of the built-in chain, unless the chain has
+    # it already (anywhere: it was first when it was added). It never fails.
+    mailroom_tunnel_hook() {
+      local ipt="$1" builtin="$2"
+      shift 2
+      "$ipt" -w -C "$builtin" "$@" 2>/dev/null ||
+        "$ipt" -w -I "$builtin" 1 "$@" ||
+        echo "mailroom-tunnel: $ipt could not add to $builtin: $*" >&2
     }
   '';
-  # One call of the function above. `hooks` is a list of [<built-in chain>
-  # <-i|-o>] pairs; `rules` is iptables-restore text, whose lines must start in
-  # the first column (its "#" lines are comments, and stay in the script).
-  fenceChain = ipt: chain: hooks: rules:
-    "mailroom_tunnel_chain ${ipt} ${chain} ${lib.concatMapStringsSep " " (lib.concatStringsSep " ") hooks} <<'EOF'\n"
+  # One call of mailroom_tunnel_chain. `rules` is iptables-restore text, whose
+  # lines must start in the first column (its "#" lines are comments, and stay
+  # in the script).
+  fenceChain = ipt: chain: rules:
+    "mailroom_tunnel_chain ${ipt} ${chain} <<'EOF'\n"
     + rules
     + "EOF\n";
+  # One call of mailroom_tunnel_hook. A hook is a list: the built-in chain,
+  # then the rule's words.
+  fenceHook = ipt: hook: "mailroom_tunnel_hook ${ipt} ${lib.escapeShellArgs hook}\n";
 
   chainIn = "mailroom-tunnel-in";
   chainOut = "mailroom-tunnel-out";
@@ -317,15 +355,17 @@
     -A ${chainOut} -j REJECT --reject-with icmp6-adm-prohibited
   '';
 
-  # The chains of this end: where each is jumped to from, as [<built-in chain>
-  # <-i|-o>] pairs, and its rules per family. The firewall script
-  # (iptablesFence) and the interface's check (fenceCheck) are both made from
-  # this one list, so the check asks for exactly the jumps the script adds.
+  # The chains of this end, with their rules per family, and the first rules
+  # of the built-in chains (`fenceHooks`): the jumps into those chains, for
+  # packets on the tunnel, and the two rules that keep the other end's
+  # address off every other interface. The firewall script (iptablesFence)
+  # and the interface's check (fenceCheck) are both made from these lists, so
+  # the check asks for exactly the rules the script adds.
   fenceChains =
     [
       {
         name = chainIn;
-        hooks = [["INPUT" "-i"]];
+        jumps = [["INPUT" "-i" wg]];
         rules = {
           iptables = v4In;
           ip6tables = v6In;
@@ -334,7 +374,7 @@
     ]
     ++ lib.optional isProxy {
       name = chainOut;
-      hooks = [["OUTPUT" "-o"]];
+      jumps = [["OUTPUT" "-o" wg]];
       rules = {
         iptables = v4Out;
         ip6tables = v6Out;
@@ -343,20 +383,40 @@
     ++ [
       {
         name = chainFwd;
-        hooks = [["FORWARD" "-i"] ["FORWARD" "-o"]];
+        jumps = [["FORWARD" "-i" wg] ["FORWARD" "-o" wg]];
         rules = {
           iptables = fwd;
           ip6tables = fwd;
         };
       }
     ];
+  # The other end's address has no IPv6 twin, so these are IPv4 only.
+  strayHooks = [
+    # Anything this host sends to the other end's address on another
+    # interface (only possible while ${wg} does not exist, when the default
+    # route would take it): refused here, at once, with an error to the
+    # sender.
+    ["OUTPUT" "!" "-o" wg "-d" "${otherAddress}/32" "-j" "REJECT" "--reject-with" "icmp-admin-prohibited"]
+    # Anything that arrives on another interface claiming the other end's
+    # address: not the other end.
+    ["INPUT" "!" "-i" wg "-s" "${otherAddress}/32" "-j" "DROP"]
+  ];
+  fenceHooks = ipt:
+    lib.concatMap (
+      chain: map (jump: jump ++ ["-j" chain.name]) chain.jumps
+    )
+    fenceChains
+    ++ lib.optionals (ipt == "iptables") strayHooks;
   # ip6tables only where the host has IPv6 at all, as in nixpkgs' firewall.
   fenceFamilies = ["iptables"] ++ lib.optional ipv6 "ip6tables";
 
+  # The chains first (a jump needs its chain), then the first rules.
   iptablesFence =
     fenceFunction
     + lib.concatMapStrings (
-      ipt: lib.concatMapStrings (chain: fenceChain ipt chain.name chain.hooks chain.rules.${ipt}) fenceChains
+      ipt:
+        lib.concatMapStrings (chain: fenceChain ipt chain.name chain.rules.${ipt}) fenceChains
+        + lib.concatMapStrings (fenceHook ipt) (fenceHooks ipt)
     )
     fenceFamilies;
 
@@ -370,7 +430,11 @@
   # nixpkgs loads all tables in one transaction: a ruleset that is refused
   # changes nothing, and a reload never leaves a moment without the table.
   # Unlike the iptables chains the table goes when nftables.service is
-  # stopped, so the interface is tied to that unit (below).
+  # stopped, so the interface is tied to that unit (below). That takes the
+  # rules for the other end's address away with it: while nftables.service is
+  # stopped, the host has no firewall at all and the proxy's daemon dials
+  # 10.3.10.2 on the default route. Stopping it is a person's act, and
+  # neither host runs nftables today.
   nftTable = "mailroom-tunnel";
   nftDashboard = "ip daddr ${net.broadcast} tcp dport ${toString cfg.dashboardPort}";
   # The lines of the table, with the reason for each rule as a comment in the
@@ -380,6 +444,8 @@
     [
       "chain input {"
       "  type filter hook input priority filter - 10; policy accept;"
+      "  # The other end's address on any other interface: not the other end."
+      "  iifname != \"${wg}\" ip saddr ${otherAddress} counter drop"
       "  # Not the tunnel: none of this table's business. On to the firewall's"
       "  # own chain, which decides."
       "  iifname != \"${wg}\" accept"
@@ -406,10 +472,15 @@
       "  counter drop"
       "}"
     ]
+    ++ [
+      "chain output {"
+      "  type filter hook output priority filter - 10; policy accept;"
+      "  # The other end's address on any other interface (only while ${wg} does"
+      "  # not exist, when the default route would take it): refused at once."
+      "  oifname != \"${wg}\" ip daddr ${otherAddress} counter reject with icmpx type admin-prohibited"
+    ]
     ++ lib.optionals isProxy (
       [
-        "chain output {"
-        "  type filter hook output priority filter - 10; policy accept;"
         "  # Not into the tunnel: none of this table's business."
         "  oifname != \"${wg}\" accept"
         "  # The later packets of the connections the next rule let out (by state,"
@@ -426,9 +497,9 @@
         "  # included, and all IPv6. reject, not drop: the caller gets its error"
         "  # at once."
         "  counter reject with icmpx type admin-prohibited"
-        "}"
       ]
     )
+    ++ ["}"]
     ++ [
       "chain forward {"
       "  type filter hook forward priority filter - 10; policy accept;"
@@ -443,9 +514,9 @@
 
   # ---- No interface without its fence ----------------------------------------
   # Runs in wireguard-wg-mailroom.service before the interface is created
-  # (preSetup). On a healthy system the jumps are there by then: at boot the
+  # (preSetup). On a healthy system the first rules are there by then: at boot the
   # firewall is ordered before every network unit, and at a switch it is
-  # reloaded before new units are started. A missing jump means the firewall
+  # reloaded before new units are started. A missing one means the firewall
   # did not get as far as this module's rules; the unit then fails and says
   # which one is missing.
   fenceCheck =
@@ -464,17 +535,13 @@
       else
         lib.concatMapStrings (
           ipt:
-            lib.concatMapStrings (
-              chain:
-                lib.concatMapStrings (hook: let
-                  jump = "${lib.concatStringsSep " " hook} ${wg} -j ${chain.name}";
-                in ''
-                  ${config.networking.firewall.package}/bin/${ipt} -w -C ${jump} 2>/dev/null ||
-                    mailroom_tunnel_unfenced "${ipt} has no ${jump}; systemctl status firewall"
-                '')
-                chain.hooks
-            )
-            fenceChains
+            lib.concatMapStrings (hook: let
+              rule = lib.escapeShellArgs hook;
+            in ''
+              ${config.networking.firewall.package}/bin/${ipt} -w -C ${rule} 2>/dev/null ||
+                mailroom_tunnel_unfenced ${lib.escapeShellArg "${ipt} has no ${lib.concatStringsSep " " hook}; systemctl status firewall"}
+            '')
+            (fenceHooks ipt)
         )
         fenceFamilies
     );
@@ -608,8 +675,8 @@ in {
         message = "settings.nix: broadcastProxy.endpoint must be set once broadcastProxy.publicKeys.proxy is. broadcast is the end that dials, and has nothing to dial without the proxy's public IPv4.";
       }
       {
-        assertion = settings.endpoint == null || builtins.match "[0-9]{1,3}(\\.[0-9]{1,3}){3}" settings.endpoint != null;
-        message = "settings.nix: broadcastProxy.endpoint (${toString settings.endpoint}) must be the proxy's public IPv4 address alone, without a port (that is broadcastProxy.port) and not a name.";
+        assertion = settings.endpoint == null || builtins.match "${octet}(\\.${octet}){3}" settings.endpoint != null;
+        message = "settings.nix: broadcastProxy.endpoint (${toString settings.endpoint}) must be the proxy's public IPv4 address alone: four numbers from 0 to 255 without leading zeros, no port (that is broadcastProxy.port) and not a name.";
       }
       {
         assertion = lib.all (key: key == null || isKey key) (lib.attrValues settings.publicKeys);

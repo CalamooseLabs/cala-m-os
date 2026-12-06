@@ -45,7 +45,9 @@
     # Tunnel subnet — the WireGuard link between the broadcast proxy and broadcast
     # (modules/mailroom-tunnel). A /30: these two addresses and nothing routed behind
     # either. Not a LAN: no gateway, no DHCP, and the only thing that crosses it is the
-    # proxy's requests to broadcast's dashboard.
+    # proxy's requests to broadcast's dashboard. Nothing else on either end's network
+    # may use these addresses: each end refuses the other's address on every interface
+    # but the tunnel.
     tunnel = {
       subnet = "10.3.10.0/30";
       prefixLength = 30;

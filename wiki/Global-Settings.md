@@ -81,7 +81,7 @@ The [[MicroVMs|MicroVMs]] manager looks up `cala-m-os.ip.lab.<vmName>` to assign
 | `ip.tunnel.proxy` | `10.3.10.1` | the broadcast proxy's end |
 | `ip.tunnel.broadcast` | `10.3.10.2` | broadcast's end |
 
-Unlike the two LANs these ARE assigned from here: `modules/mailroom-tunnel` puts the address on each end's WireGuard interface (`wg-mailroom`). The same two addresses are in the firewall rules that fence the tunnel, in `services.mailroom.api.trustedProxies` on broadcast (`ip.tunnel.proxy`: the one address mailroomd takes the proxy token from) and, on the proxy, in the upstream URL (`ip.tunnel.broadcast`). It is a point-to-point link: no gateway, no DHCP, nothing routed behind either end. See [[Networking|Networking]].
+Unlike the two LANs these ARE assigned from here: `modules/mailroom-tunnel` puts the address on each end's WireGuard interface (`wg-mailroom`). The same two addresses are in the firewall rules that fence the tunnel, in `services.mailroom.api.trustedProxies` on broadcast (`ip.tunnel.proxy`: the one address mailroomd takes the proxy token from) and, on the proxy, in the upstream URL (`ip.tunnel.broadcast`). It is a point-to-point link: no gateway, no DHCP, nothing routed behind either end. Nothing else on either end's network may use these addresses: each end refuses the other's address on every interface but the tunnel, so that a packet for it never leaves on the default route while `wg-mailroom` is down. See [[Networking|Networking]].
 
 ## `broadcastProxy` — the public login gateway of broadcast's dashboard
 

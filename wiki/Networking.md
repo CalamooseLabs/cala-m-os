@@ -44,7 +44,7 @@ The **studio** subnet **`10.2.10.0/26`** holds the live-broadcast rig:
 
 Everything else of mailroom's stays on loopback, except OBS's own websocket (`4460/tcp`), which listens on every interface and is deliberately not opened.
 
-That table is the LAN. `broadcast` has one more interface, the WireGuard tunnel to the broadcast proxy, and through it only `8740/tcp` is reachable, from the proxy's address alone — see [The broadcast tunnel](#the-broadcast-tunnel).
+That table is the LAN. `broadcast` has one more interface, the WireGuard tunnel to the broadcast proxy, and through it only `8740/tcp` is reachable, from the proxy's address alone (see [The broadcast tunnel](#the-broadcast-tunnel)).
 
 The **tunnel** subnet **`10.3.10.0/30`** is the WireGuard link between the broadcast proxy and `broadcast`. It has no gateway and no DHCP, and nothing is routed behind either address:
 
@@ -121,16 +121,19 @@ flowchart LR
 | broadcast → proxy | answers to those connections | dropped on the proxy |
 | through either host | nothing | dropped (no forwarding into or out of the tunnel) |
 | IPv6 on the tunnel | nothing | dropped / rejected |
+| the other end's tunnel address on any other interface | nothing | rejected on the way out, dropped on the way in |
 
-With the iptables firewall (every host today) these are three chains of the module's own — `mailroom-tunnel-in`, `mailroom-tunnel-out` (proxy only) and `mailroom-tunnel-fwd` — each jumped to from the **first** rule of `INPUT`, `OUTPUT` and `FORWARD` for packets on `wg-mailroom` only. They are installed from `networking.firewall.extraCommands` but do not live in `nixos-fw`:
+**The tunnel addresses are never routed anywhere else.** While `wg-mailroom` does not exist (its unit stopped for a switch, failed after its firewall check, or not yet started at boot), the route to the other end's address is the host's default route: the proxy's daemon would send the proxy token in clear towards Hetzner's gateway, to whatever answers there for `10.3.10.2`. So each end also refuses packets to the other end's tunnel address on every other interface (`OUTPUT ! -o wg-mailroom -d <other end>/32 -j REJECT`) and drops packets from it (`INPUT ! -i wg-mailroom -s <other end>/32 -j DROP`). These two are first rules of `INPUT` and `OUTPUT` themselves, not jumps (a jump into `mailroom-tunnel-out` would let the daemon out on the default route), and are kept like the chains below: added at every firewall start and reload when missing, never removed.
+
+With the iptables firewall (every host today) these are three chains of the module's own (`mailroom-tunnel-in`, `mailroom-tunnel-out` on the proxy only, and `mailroom-tunnel-fwd`), each jumped to from the **first** rule of `INPUT`, `OUTPUT` and `FORWARD` for packets on `wg-mailroom` only. They are installed from `networking.firewall.extraCommands` but do not live in `nixos-fw`:
 
 - a packet on the tunnel is decided before the host's own rules, so neither an `allowedTCPPorts` entry nor a port opened by hand with `nixos-firewall-tool open` (it inserts at the top of `nixos-fw`) opens anything to the tunnel, and no packet on another interface ever enters these chains (the LAN and SSH are not affected);
 - the chains are replaced atomically at every firewall start and reload (`iptables-restore --noflush`), so a reload neither duplicates rules nor leaves a moment without them, and an open dashboard connection survives it;
 - rules that cannot be loaded leave that chain as a single `DROP` (the reason is in `journalctl -u firewall`), and the firewall's own script carries on;
 - they stay in place while the firewall is stopped or after a failed reload (nixpkgs' firewall then leaves the host open; the tunnel stays fenced);
-- `wireguard-wg-mailroom.service` refuses to create the interface while a jump is missing: the unit fails with the missing rule in its log and stays failed (a firewall that did not start is a matter for a person). Once the firewall is back, `sudo systemctl start wireguard-wg-mailroom.target` brings the tunnel up; every switch and every boot does that by itself.
+- `wireguard-wg-mailroom.service` refuses to create the interface while one of these first rules is missing: the unit fails with the missing rule in its log and stays failed (a firewall that did not start is a matter for a person). Once the firewall is back, `sudo systemctl start wireguard-wg-mailroom.target` brings the tunnel up; every switch and every boot does that by itself.
 
-With `networking.nftables.enable` the same decisions are a table `inet mailroom-tunnel` whose chains hook in ahead of the firewall's (`priority filter - 10`), and the WireGuard unit is bound to `nftables.service`.
+With `networking.nftables.enable` the same decisions are a table `inet mailroom-tunnel` whose chains hook in ahead of the firewall's (`priority filter - 10`), and the WireGuard unit is bound to `nftables.service`. The table goes when that unit is stopped, the address rules with it: a host with a stopped `nftables.service` has no firewall at all.
 
 To look: `sudo wg show wg-mailroom` (the peer and its latest handshake), `systemctl status wireguard-wg-mailroom` (`failed` with "not creating wg-mailroom" in its log: a firewall rule was missing, and the log names it) and `sudo iptables -vnL mailroom-tunnel-in` (and `-out`, `-fwd`); a count on a chain's last rule is something that was refused. On the proxy the one open path can only be tried as the daemon's user: `sudo -u mailroom-proxy curl -s -o /dev/null -w '%{http_code}\n' http://10.3.10.2:8740/` prints mailroomd's HTTP status, and the same line as root prints `000`.
 
