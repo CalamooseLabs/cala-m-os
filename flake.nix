@@ -81,6 +81,16 @@
     antlers = {
       url = "github:CalamooseLabs/antlers";
       inputs.nixpkgs.follows = "nixpkgs";
+      # antlers has two flake inputs of its own, the apps behind two of its
+      # mailroom plugins (flakes/mailroom-plugins). This flake has both already
+      # (below, under the names it has always used), so antlers follows them:
+      # one multichat and one chat-cards in the lock instead of two of each.
+      # These lines only shape what antlers' packages are built from when THIS
+      # flake builds them. A plugin that mailroom installs on broadcast is
+      # built from github:CalamooseLabs/antlers and antlers' own lock, and the
+      # version the dashboard shows for it is from that lock too.
+      inputs.multichat.follows = "multichat";
+      inputs.chat-cards.follows = "chatcards";
     };
 
     openreturn = {
@@ -253,6 +263,13 @@
       # Minimal public web server (Hetzner Cloud CPX02, x86_64): Caddy serves
       # every site under hosts/cala-web/sites. Deploy notes in its configuration.nix.
       cala-web = mkSystem "cala-web" {};
+
+      # The broadcast proxy (Hetzner Cloud CPX02, x86_64): the public sign-in
+      # gateway in front of broadcast's mailroom dashboard, which it reaches
+      # through a WireGuard tunnel. Takes the PRIVATE mailroom input and holds
+      # no token for it: built on devbox as root, never on the box. The
+      # runbook is the header of its configuration.nix.
+      broadcast-proxy = mkSystem "broadcast-proxy" {};
 
       iso = nixpkgs.lib.nixosSystem {
         specialArgs = {inherit inputs;};

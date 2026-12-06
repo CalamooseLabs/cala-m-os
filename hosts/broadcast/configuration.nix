@@ -13,7 +13,9 @@
 # an X server inside its unit, takes the feeds in and sends the show to Twitch
 # and YouTube (modules/mailroom has how it works and the ports). Beside it run
 # multichat (:8081), chat-cards (:8787), cobblemon-overlay (:8082), the secrets
-# fetch and sshd.
+# fetch and sshd. Those three are static services of this configuration today;
+# each can be moved to a mailroom plugin, one at a time ("Plugins" and "Moving
+# multichat, chat-cards and cobblemon-overlay to plugins" below).
 #
 # It is managed from the LAN:
 #   http://10.2.10.2:8740/   mailroom's dashboard, day to day
@@ -113,6 +115,202 @@
 # falls back to software rendering on x264 and the dashboard says "Reboot
 # needed". Off air, "Reboot server" on the dashboard's GPU card does the
 # reboot without SSH.
+#
+# ── Plugins ─────────────────────────────────────────────────────────────────
+# A mailroom plugin is a small server beside mailroom that is installed,
+# configured, started, stopped, updated and removed on the dashboard
+# (Plugins), with no rebuild of this host; modules/mailroom ("Plugins") has
+# how it is wired in. The feature is ON here (calamoose.mailroom.plugins.enable
+# below) and by itself installs nothing: multichat, chat-cards and
+# cobblemon-overlay stay the static services they are until each is moved
+# (next part).
+#   The list   The flake output mailroomPlugins of github:CalamooseLabs/antlers:
+#              Multichat, Chat Cards and Cobblemon Overlay. "Fetch list" on the
+#              dashboard reads it ("Refresh list" from then on); it never
+#              refreshes by itself.
+#   A build    A plugin is BUILT ON THIS BOX when it is installed or updated:
+#              nix fetches from GitHub and cache.nixos.org and builds what the
+#              cache does not have. That takes minutes (the limit is 30) and
+#              the Internet. The Nix daemon runs at idle CPU and disk priority
+#              on this host and a plugin build on two cores, so OBS keeps what
+#              it needs; do it off air all the same (on air the dashboard asks
+#              before each one). The idle priority also slows a nixos-rebuild
+#              on the box while OBS is busy: one more reason to rebuild off
+#              air.
+#   No token   The list and the builds are fetched by a user of their own,
+#              mailroom-plugins, which does NOT have root's GitHub token:
+#              antlers, and the multichat and chat-cards repositories two of
+#              its plugins are built from, have to be readable without one.
+#              Not tried on this box: "Fetch list" showing the three is the
+#              test for antlers, each plugin's first install the test for its
+#              sources.
+#   Versions   A plugin's version is antlers', not this flake's lock: "Update
+#              to <version>" on its card, after "Refresh list". A `nix flake
+#              update` here changes no installed plugin.
+#   State      On the box, and in no repository:
+#                /var/lib/mailroom/plugins/<id>           what is installed,
+#                    its settings, and its secrets (<id>/secrets, mode 0600)
+#                /var/lib/private/mailroom-plugins/<id>   what the plugin
+#                    itself keeps (multichat: the giveaway, the Twitch token)
+#              Back both up. modules/mailroom/plugin-defaults.nix only fills
+#              in a fresh install with The Company's values; it changes
+#              nothing for a plugin that is installed.
+#   Who        With the dashboard token (the LAN): everything. Through the
+#              broadcast proxy every account may look, start, stop and restart
+#              a plugin; installing, updating, removing, deleting data,
+#              refreshing the list and saving settings or secrets take an
+#              account that is an ADMIN there.
+#   Ports      A plugin cannot open a port in the firewall. modules/mailroom
+#              opens the three that these plugins use ("Firewall" below).
+#
+# ── Moving multichat, chat-cards and cobblemon-overlay to plugins ───────────
+# Each of the three can run as a plugin instead of as a static service of
+# this configuration. That is a move of ONE service at a time, off air, in
+# this order: cobblemon-overlay (the least to lose), chat-cards, and multichat
+# last (the giveaway's pool, winners and ledger cannot be made again). A
+# service that has not been moved runs on exactly as before, and the seven
+# overlays in OBS are the same before, during and after: they stay configured
+# in modules/mailroom under their names and loopback ports.
+# What the move changes for good is under "What it costs" at the end: read
+# that first.
+#
+# The secrets are typed, not copied: the plugins do not read Proton Pass. From
+# the vault Cala-M-OS, each item's field "secret":
+#     Proton Pass item               plugin       its secret field
+#     youtube-api-key                Multichat    YouTube API key
+#     twitch-client-secret           Multichat    Twitch client secret
+#     twitch-refresh-thecompanyinc   Multichat    Twitch refresh token (seed)
+#     cardsight-api-key              Chat Cards   CardSight AI API key
+#     pricecharting-token            Chat Cards   PriceCharting API token
+# Cobblemon Overlay has none. The refresh token is the one of the channel with
+# broadcaster id 1477084215, which is what this host fills into the plugin's
+# setting "Twitch broadcaster id". Every other secret field of the three stays
+# empty, as today: they talk to each other over loopback, without tokens.
+#
+# For one service; <id> is multichat, chat-cards or cobblemon-overlay, which
+# is also the name of its static unit:
+#   1. Install the plugin, stopped. With this configuration deployed, on the
+#      dashboard: Plugins, "Fetch list", Install on the plugin's card. In the
+#      dialog type its secrets (the table above) and leave "More secrets" and
+#      "Advanced" as they are: mailroomd applies this host's settings, port
+#      and LAN switch (modules/mailroom/plugin-defaults.nix) wherever the
+#      dialog is left as it came, even where it shows the plugin's own
+#      values. The install ends STOPPED whatever "Start it after the install"
+#      says: the port belongs to the static service, and a Start before step
+#      2 is refused for the same reason. Nothing has changed yet:
+#        systemctl is-active multichat chat-cards cobblemon-overlay
+#      says active three times. For multichat, note the pool down now:
+#        multichat giveaway status --port 8081
+#   2. Move the service. Add "<id>" to calamoose.mailroom.plugins.replaceStatic
+#      below, commit and push, and on the box (off air):
+#        cd /etc/nixos && git pull
+#        sudo nixos-rebuild switch --flake .#broadcast
+#      The switch stops the static unit for good and runs
+#      mailroom-plugins-adopt.service, which copies the service's data
+#      directory to the plugin's and never touches the original. Check:
+#        systemctl status <id>         "Unit <id>.service could not be found."
+#        journalctl -u mailroom-plugins-adopt -b
+#                                      "<id>: copied … to
+#                                      /var/lib/private/mailroom-plugins/<id>"
+#        sudo ls -A /var/lib/private/mailroom-plugins/<id>
+#                                      the service's files, and
+#                                      .adopted-from-static
+#      A failed unit names its cause in that log; of a service's data it has
+#      copied all or nothing. With the cause gone, `sudo systemctl start
+#      mailroom-plugins-adopt`. The plugin cannot start before that unit has
+#      run well, so it never starts on an empty state. "<id>: adopted before"
+#      in place of "copied" means the plugin already holds a copy from an
+#      earlier attempt: see "The way back" before starting it.
+#   3. Start the plugin: Start on its card. Then:
+#        sudo mailroom-ctl status      "overlays 7 of 7 pages answer"
+#      and for the service that was moved:
+#        cobblemon-overlay   curl -s http://127.0.0.1:8082/api/state.json
+#                            "attempt" and the "memorial" list (the graveyard)
+#                            from before; on battlestation, `curl
+#                            http://10.2.10.2:8082/healthz` answers, and the
+#                            next game event shows in OBS
+#        chat-cards          curl -s http://127.0.0.1:8787/healthz
+#                            "cardsight_key": true at once; "cardsight_auth"
+#                            and "pricecharting" true once "checks" reads
+#                            "done" (false is a key that was refused: save it
+#                            again on the plugin's card); a card scanned on
+#                            the phone (http://10.2.10.2:8787/scan) shows in
+#                            OBS
+#        multichat           multichat giveaway status --port 8081
+#                            the pool of step 1;
+#                            multichat status --port 8081
+#                            the YouTube key's source, Twitch IRC and EventSub
+#                            with nothing in capitals;
+#                            multichat fake follow --port 8081
+#                            an alert in OBS; http://10.2.10.2:8081/giveaway
+#                            opens from another device; and after a rehearsal
+#                            `sudo mailroom-ctl status` has "webhook
+#                            plugin-multichat: … delivered", no FAILING (the
+#                            static service's line was "webhook multichat")
+#      On the Plugins view each of the plugin's overlays reads "shadowed by
+#      the host configuration": that is the intended state, OBS shows the
+#      host's entry of the same name.
+#   4. Later, as changes of their own: once every overlay of the three reads
+#      "shadowed", the seven overlay entries can leave modules/mailroom (the
+#      plugins' own of the same names take their place in OBS); then the five
+#      Proton Pass entries and the three static modules can leave the streamer
+#      profile; then the old data directories (/var/lib/private/multichat,
+#      /var/lib/private/chat-cards, /var/lib/cobblemon-overlay) and any
+#      /var/lib/private/mailroom-plugins/<id>.before-adopt-* can be deleted
+#      by hand. Nothing deletes them for you.
+#
+# The way back.
+#   The plugin was never started: take the id out of replaceStatic and switch,
+#   or boot the previous generation. The static service is back with its data
+#   as it left it. The copy made in step 2 STAYS in
+#   /var/lib/private/mailroom-plugins/<id>, with its marker, and it is what
+#   the plugin would start from at the next attempt, however long the static
+#   service has run in between (the adoption unit then logs "<id>: adopted
+#   before, and … has CHANGED SINCE", and copies nothing). So before that
+#   service is moved again, with its plugin stopped:
+#     sudo rm -r /var/lib/private/mailroom-plugins/<id>
+#   and step 2 copies anew. (Remove on the card with "Also delete its data"
+#   does the same, and takes the install, its settings and its secrets along.)
+#
+#   The plugin has run: Stop it on its card FIRST, then take the id out and
+#   switch, or boot the previous generation. A plugin left running keeps
+#   running there, and is started at its boot, beside the static service:
+#   the two fight for the port, and two multichats on one Twitch refresh
+#   token invalidate it for each other. The static service is then back with
+#   its data from the moment of step 2; what the plugin did since is in the
+#   plugin's directory. To carry that back, with both stopped:
+#     sudo cp -a /var/lib/private/mailroom-plugins/<id>/. <the old directory>/
+#   (the old directories are named in step 4; the marker file comes along and
+#   means nothing there), then start the static unit. Before the next
+#   attempt, the `rm -r` above.
+#
+#   If Twitch alerts stay off after a move in either direction: `multichat
+#   status --port 8081` says what state the channel's token is in. Then a new
+#   `multichat login`, and the new refresh token into the Proton Pass item
+#   (static service) or into the plugin's "Twitch refresh token (seed)" field
+#   (plugin).
+#
+# What it costs.
+#   - The service is down from the switch of step 2 until Start in step 3.
+#   - Its secrets leave Proton Pass's care. As a plugin's they are plain files
+#     of mailroomd's, mode 0600, in /var/lib/mailroom/plugins/<id>/secrets:
+#     not fetched from Proton, so a value rotated there has to be typed again
+#     on the dashboard; not in the sealed cache; in the clear on the same disk
+#     that holds the cache and the PAT, and in any backup of that directory.
+#     (The five Proton entries are still fetched until step 4; the fetch only
+#     notes that their units are not running.)
+#   - Its settings leave this repository. They are state on the box, changed
+#     on the dashboard, and plugin-defaults.nix matters only for a fresh
+#     install. The version that runs is antlers', chosen by "Update", not by
+#     this flake's lock.
+#   - Installing and updating need the Internet and build on the box.
+#   - The data exists twice from step 2 on, and nothing removes the original.
+#   - The `multichat` command on this box is this flake's pin while the server
+#     is antlers': always pass `--port 8081`, and after an update of the
+#     plugin a verb the older command does not know is the reason to bump the
+#     input here.
+#   - With cobblemon-overlay moved, nix-ld is no longer enabled on this box:
+#     the static service's module was the only thing here that turned it on.
 #
 # ── First deploy, and the bring-up on the machine ───────────────────────────
 # Nothing of the GPU path has run on this machine yet. The configuration below
@@ -243,7 +441,8 @@
 #      A rehearsal is not a public start, so nothing is looked for. After the
 #      first real go-live the second line reads "go-live boost: ACTIVE …".
 #      (A dropped event or two from a boot in which multichat came up after
-#      mailroomd is no fault: the state is sent again.)
+#      mailroomd is no fault: the state is sent again. Once multichat is a
+#      plugin the first line reads "webhook plugin-multichat: …".)
 #   l. Nothing comes back on the air by itself: start a rehearsal, then
 #        sudo systemctl reboot
 #      (the dashboard's Reboot server refuses while one runs). After the boot
@@ -261,10 +460,14 @@
 #
 # ── Firewall ────────────────────────────────────────────────────────────────
 # Open on the LAN, next to sshd's 22, multichat's 8081 and chat-cards' 8787
-# (and 8082 for battlestation alone):
+# (and cobblemon-overlay's 8082 for battlestation alone):
 #   TCP  1935  RTMP ingest          UDP  8890  SRT ingest
 #   TCP  4455  obs-websocket gateway
 #   TCP  8740  mailroom's dashboard and API
+# 8081, 8787 and 8082 are opened twice over while the three run as static
+# services: by their own modules, and by modules/mailroom for the plugins of
+# the same ports (a plugin cannot open one). The rules are the same, so a
+# service that is moved to a plugin keeps its port open to the same addresses.
 # Nothing else of mailroom's is reachable: OBS's own websocket (4460) listens
 # on every interface but is not opened, the rest is on loopback.
 # The tunnel to the broadcast proxy (wg-mailroom, 10.3.10.2) is one more
@@ -310,6 +513,12 @@ in {
   # mailroom-secrets.service). Nor is the tunnel's WireGuard key
   # (modules/mailroom-tunnel: /var/lib/wireguard/mailroom.key, made at the
   # first start; only its public half is written down, in settings.nix).
+  # multichat's three and chat-cards' two are read by the STATIC services
+  # only. A service that has been moved to a mailroom plugin takes its
+  # secrets from the plugin's fields on the dashboard, typed there once
+  # (header, "Moving multichat, chat-cards and cobblemon-overlay to
+  # plugins"); the entries here are then fetched for nobody until they are
+  # taken out.
   calamoose.enableSecrets = "online";
 
   # 2.0.0: the box changes roles. 1.x was the desktop production and then the
@@ -572,6 +781,24 @@ in {
         # nothing until then) and mailroomd stops taking the proxy token.
         # The token file stays in /var/lib/mailroom-secrets.
         proxy.enable = true;
+        # Mailroom plugins (header, "Plugins"). On, so that multichat,
+        # chat-cards and cobblemon-overlay can each be INSTALLED as a plugin
+        # ahead of its move. By itself this installs nothing and changes
+        # nothing about the three static services: they keep running and keep
+        # their ports, and an install of one of them ends stopped for as long
+        # as its static service runs. What it adds to the box: the Plugins
+        # view of the dashboard, the units and the build user behind it, the
+        # firewall rules for the plugins' ports (the ones the static services
+        # have already), and the Nix daemon at idle priority.
+        plugins.enable = true;
+        # Which of the three static services have been moved to plugins: none
+        # yet. An id in this list is step 2 of "Moving multichat, chat-cards
+        # and cobblemon-overlay to plugins" in the header, not the whole
+        # move: its plugin is installed first (step 1), or the service is
+        # gone until it has been. One id at a time, off air, cobblemon-overlay
+        # first and multichat last. The ids are the plugins':
+        # "cobblemon-overlay", "chat-cards", "multichat".
+        plugins.replaceStatic = [];
       };
 
       services.mailroom = {
