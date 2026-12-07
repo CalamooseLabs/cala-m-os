@@ -134,9 +134,13 @@
 #              the Internet. The Nix daemon runs at idle CPU and disk priority
 #              on this host and a plugin build on two cores, so OBS keeps what
 #              it needs; do it off air all the same (on air the dashboard asks
-#              before each one). The idle priority also slows a nixos-rebuild
-#              on the box while OBS is busy: one more reason to rebuild off
-#              air.
+#              before each one). The idle priority reaches what goes through
+#              the daemon: the builds and list fetches of the user
+#              mailroom-plugins, and any other nix that is not root's. `sudo
+#              nixos-rebuild` is NOT held back by it: root's nix builds in
+#              its own processes, outside the daemon, at normal priority, and
+#              takes CPU and disk from OBS like any other program. That is
+#              the reason to rebuild off air.
 #   No token   The list and the builds are fetched by a user of their own,
 #              mailroom-plugins, which does NOT have root's GitHub token:
 #              antlers, and the multichat and chat-cards repositories two of
@@ -206,21 +210,35 @@
 #        cd /etc/nixos && git pull
 #        sudo nixos-rebuild switch --flake .#broadcast
 #      The switch stops the static unit for good and runs
-#      mailroom-plugins-adopt.service, which copies the service's data
+#      mailroom-plugins-adopt@<id>.service, which copies the service's data
 #      directory to the plugin's and never touches the original. Check:
 #        systemctl status <id>         "Unit <id>.service could not be found."
-#        journalctl -u mailroom-plugins-adopt -b
+#        journalctl -u mailroom-plugins-adopt@<id> -b
 #                                      "<id>: copied … to
 #                                      /var/lib/private/mailroom-plugins/<id>"
 #        sudo ls -A /var/lib/private/mailroom-plugins/<id>
 #                                      the service's files, and
 #                                      .adopted-from-static
-#      A failed unit names its cause in that log; of a service's data it has
-#      copied all or nothing. With the cause gone, `sudo systemctl start
-#      mailroom-plugins-adopt`. The plugin cannot start before that unit has
-#      run well, so it never starts on an empty state. "<id>: adopted before"
-#      in place of "copied" means the plugin already holds a copy from an
-#      earlier attempt: see "The way back" before starting it.
+#      A failed unit shows at the end of the switch ("the following units
+#      failed"; the new generation is active all the same) and names its
+#      cause in that log; of the service's data it has copied all or nothing.
+#      With the cause gone, `sudo systemctl start mailroom-plugins-adopt@<id>`.
+#      The plugin cannot start before that unit has run well, so it never
+#      starts on an empty state. Every moved service has a unit of its own:
+#      one that fails holds back the plugin of its service and no other.
+#      At a second attempt (the move was taken back and is made again) the
+#      log has one of three things in place of the plain "copied":
+#        "adopted before (…): nothing to do"
+#            The plugin holds the copy of the earlier attempt, and the static
+#            service has written nothing since: that copy is its data.
+#        "… is the copy of an earlier move, which the plugin never wrote to
+#        …: what it held is now …/<id>.before-adopt-<time>", then "copied"
+#            The static service ran again after the first copy. That copy is
+#            set aside and the data copied as it is now.
+#        "adopted before, and BOTH sides have changed since", the unit FAILED
+#            The plugin wrote to its copy AND the static service ran again.
+#            Nothing is copied or moved, and the plugin does not start until
+#            a person has chosen one of the two ("The way back").
 #   3. Start the plugin: Start on its card. Then:
 #        sudo mailroom-ctl status      "overlays 7 of 7 pages answer"
 #      and for the service that was moved:
@@ -254,23 +272,41 @@
 #      "shadowed", the seven overlay entries can leave modules/mailroom (the
 #      plugins' own of the same names take their place in OBS); then the five
 #      Proton Pass entries and the three static modules can leave the streamer
-#      profile; then the old data directories (/var/lib/private/multichat,
-#      /var/lib/private/chat-cards, /var/lib/cobblemon-overlay) and any
-#      /var/lib/private/mailroom-plugins/<id>.before-adopt-* can be deleted
-#      by hand. Nothing deletes them for you.
+#      profile.
+#      And the old data directories (/var/lib/private/multichat,
+#      /var/lib/private/chat-cards, /var/lib/cobblemon-overlay). While one of
+#      them is there it is not a leftover, it is a SOURCE: the adoption unit
+#      runs at every boot, every switch and every start of the plugin, and a
+#      plugin directory without the marker is given the old directory's
+#      data again. After Remove with "Also delete its data" and a new
+#      install, the plugin does not come back empty but with the service's
+#      data of the day of the move; after a restore of the plugin's
+#      directory that left the dot file .adopted-from-static out, what was
+#      restored is set aside as <id>.before-adopt-<time> and the old data
+#      takes its place. So once a move is verified and the way back is no
+#      longer wanted, end adoption for that service by renaming its old
+#      directory away (the unit then finds nothing to adopt and leaves the
+#      plugin what it has):
+#        sudo mv /var/lib/private/multichat \
+#          /var/lib/private/multichat.moved-<date>
+#        sudo mv /var/lib/private/chat-cards \
+#          /var/lib/private/chat-cards.moved-<date>
+#        sudo mv /var/lib/cobblemon-overlay \
+#          /var/lib/cobblemon-overlay.moved-<date>
+#      (to go back after all, rename it back first). The renamed directories
+#      and any /var/lib/private/mailroom-plugins/<id>.before-adopt-* are
+#      deleted by hand when nobody wants them any more. Nothing deletes them
+#      for you.
 #
 # The way back.
 #   The plugin was never started: take the id out of replaceStatic and switch,
 #   or boot the previous generation. The static service is back with its data
-#   as it left it. The copy made in step 2 STAYS in
-#   /var/lib/private/mailroom-plugins/<id>, with its marker, and it is what
-#   the plugin would start from at the next attempt, however long the static
-#   service has run in between (the adoption unit then logs "<id>: adopted
-#   before, and … has CHANGED SINCE", and copies nothing). So before that
-#   service is moved again, with its plugin stopped:
-#     sudo rm -r /var/lib/private/mailroom-plugins/<id>
-#   and step 2 copies anew. (Remove on the card with "Also delete its data"
-#   does the same, and takes the install, its settings and its secrets along.)
+#   as it left it. The copy made in step 2 stays in
+#   /var/lib/private/mailroom-plugins/<id>, with its marker, and needs no
+#   attention: when the service is moved again, the adoption unit sees that
+#   the static service has written since that copy was made and that the
+#   plugin never wrote to it, renames it to <id>.before-adopt-<time> and
+#   copies the data as it is then.
 #
 #   The plugin has run: Stop it on its card FIRST, then take the id out and
 #   switch, or boot the previous generation. A plugin left running keeps
@@ -281,8 +317,24 @@
 #   plugin's directory. To carry that back, with both stopped:
 #     sudo cp -a /var/lib/private/mailroom-plugins/<id>/. <the old directory>/
 #   (the old directories are named in step 4; the marker file comes along and
-#   means nothing there), then start the static unit. Before the next
-#   attempt, the `rm -r` above.
+#   means nothing there), then start the static unit.
+#   When that service is moved again, both sides have changed since the copy
+#   of step 2: the plugin wrote to it, and the static service ran after it.
+#   No rule says which of the two is right, so the adoption unit FAILS at the
+#   switch, copies and moves nothing, and the plugin does not start until one
+#   is chosen. The unit's log line ends with both commands, spelled out:
+#     to keep what the plugin has (what the static service wrote since stays
+#     in the old directory, unused):
+#       sudo touch /var/lib/private/mailroom-plugins/<id>/.kept-over-static
+#     to give the plugin the service's data as it is now (the choice after
+#     the carry-back above; what the plugin had is kept under the new name),
+#     with the plugin stopped:
+#       sudo mv -T /var/lib/private/mailroom-plugins/<id> \
+#         /var/lib/private/mailroom-plugins/<id>.before-adopt-<time>
+#   then `sudo systemctl start mailroom-plugins-adopt@<id>`, and Start on the
+#   plugin's card. (Remove on the card with "Also delete its data" also ends
+#   in the service's data at the next install, and takes the install, its
+#   settings and its secrets along.)
 #
 #   If Twitch alerts stay off after a move in either direction: `multichat
 #   status --port 8081` says what state the channel's token is in. Then a new
@@ -305,6 +357,10 @@
 #     this flake's lock.
 #   - Installing and updating need the Internet and build on the box.
 #   - The data exists twice from step 2 on, and nothing removes the original.
+#     Until the old directory is renamed away (step 4) it is also what the
+#     plugin is given again whenever its own directory has no marker: "Also
+#     delete its data" does not leave a moved plugin empty at its next
+#     install, it leaves it with the service's data of the day of the move.
 #   - The `multichat` command on this box is this flake's pin while the server
 #     is antlers': always pass `--port 8081`, and after an update of the
 #     plugin a verb the older command does not know is the reason to bump the

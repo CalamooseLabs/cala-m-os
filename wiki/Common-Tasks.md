@@ -222,18 +222,26 @@ One service at a time, off air, in this order: `cobblemon-overlay`, `chat-cards`
    sudo nixos-rebuild switch --flake .#broadcast
    ```
 
-   The switch stops the static unit for good and runs `mailroom-plugins-adopt.service`, which copies the service's data directory to `/var/lib/private/mailroom-plugins/<id>` and never touches the original. Check:
+   The switch stops the static unit for good and runs `mailroom-plugins-adopt@<id>.service`, which copies the service's data directory to `/var/lib/private/mailroom-plugins/<id>` and never touches the original. Check:
 
    ```bash
    systemctl status <id>                              # "Unit <id>.service could not be found."
-   journalctl -u mailroom-plugins-adopt -b            # "<id>: copied … to /var/lib/private/mailroom-plugins/<id>"
+   journalctl -u mailroom-plugins-adopt@<id> -b       # "<id>: copied … to /var/lib/private/mailroom-plugins/<id>"
    sudo ls -A /var/lib/private/mailroom-plugins/<id>  # the service's files, and .adopted-from-static
    ```
 
-   A failed adoption names its cause in that log and has copied all or nothing; with the cause gone, `sudo systemctl start mailroom-plugins-adopt`. The plugin cannot start before that unit has run well.
+   A failed adoption shows at the end of the switch ("the following units failed"), names its cause in that log and has copied all or nothing; with the cause gone, `sudo systemctl start mailroom-plugins-adopt@<id>`. The plugin cannot start before that unit has run well. Each moved service has a unit of its own, so one that fails holds back the plugin of its service and no other.
+
+   At a second attempt (the move was taken back and is made again), "adopted before (…): nothing to do" means the plugin holds the copy of the first attempt and the static service has written nothing since. When the static service did run again, the unit decides what the plugin starts from: a copy the plugin never wrote to is set aside as `<id>.before-adopt-<time>` and the data is copied as it is now; when the plugin wrote to its copy as well, the unit **fails** ("BOTH sides have changed since"), copies nothing, and the plugin does not start until one of the two commands at the end of that log line has been run (keep the plugin's state, or take the service's), followed by `sudo systemctl start mailroom-plugins-adopt@<id>`.
 3. **Start** on the plugin's card, then `sudo mailroom-ctl status` ("overlays 7 of 7 pages answer"). The seven overlays in OBS are the same before and after: they stay configured in `modules/mailroom`, and the plugin's own show on the dashboard as "shadowed by the host configuration".
 
 The per-service checks, the way back (stop the plugin **first**, then take the id out and switch) and the clean-up that follows later are in the host's header.
+
+While a moved service's old data directory is still there (`/var/lib/private/multichat`, `/var/lib/private/chat-cards`, `/var/lib/cobblemon-overlay`), it stays a source: a plugin directory without the marker file is given that data again. Remove with "Also delete its data" followed by a new install therefore brings back the service's data of the day of the move, and a restore of the plugin's directory without `.adopted-from-static` is set aside for it. Once a move is verified and the way back is no longer wanted, rename the old directory away, which ends adoption for that service:
+
+```bash
+sudo mv /var/lib/private/multichat /var/lib/private/multichat.moved-<date>    # likewise the other two
+```
 
 ---
 

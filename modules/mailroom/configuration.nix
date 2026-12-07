@@ -138,8 +138,9 @@
 #     of the same name still runs and holds the port;
 #   - the firewall: a plugin cannot open a port. 8081 and 8787 for every
 #     address, 8082 for battlestation alone, as the static services have them;
-#   - the Nix daemon on idle CPU and disk scheduling, so that a build does not
-#     take either from OBS.
+#   - the Nix daemon on idle CPU and disk scheduling, so that a plugin's
+#     build does not take either from OBS. A `sudo nixos-rebuild` is not held
+#     back by it: root builds outside the daemon.
 # By itself that moves nothing: the three static services run on as before.
 #
 # calamoose.mailroom.plugins.replaceStatic = [ "<id>" ... ] is the move, one
@@ -152,13 +153,18 @@
 #     is. The plugin's own overlays of those names show on the dashboard as
 #     "shadowed by the host configuration";
 #   - an install of its plugin now starts by default;
-#   - mailroom-plugins-adopt.service copies the static service's data
-#     directory to the plugin's, once, before mailroomd and before the plugin
-#     may start, and never touches the original: the previous generation
-#     still boots with its data. The three plugins' units require that unit,
-#     so a plugin of a moved service does not start on an empty state when
-#     the copy failed ("Plugins: the data of a replaced static service"
-#     below has every case).
+#   - mailroom-plugins-adopt@<id>.service, a unit of its own for each moved
+#     service, copies the static service's data directory to the plugin's,
+#     once, before mailroomd and before the plugin may start, and never
+#     touches the original: the previous generation still boots with its
+#     data. The plugin's unit requires that unit and no other, so a plugin
+#     of a moved service does not start on an empty state when its copy
+#     failed, and the plugins of the other services are not held by it. A
+#     move that is taken back and made again is decided by the unit, not by
+#     the first copy: it copies anew when the plugin never wrote to that
+#     copy, and refuses until a person chooses when both sides have changed
+#     ("Plugins: the data of a replaced static service" below has every
+#     case).
 # hosts/broadcast has the order to do it in, what to check and the way back.
 #
 # ── Ports (the defaults, as evaluated on broadcast) ─────────────────────────
@@ -251,7 +257,9 @@
   # be made again first, the one whose state cannot last.
   replacedIds = lib.filter replaced ["cobblemon-overlay" "chat-cards" "multichat"];
   pluginUnit = id: "mailroom-plugin@${id}.service";
-  adoptUnit = "mailroom-plugins-adopt.service";
+  # One adoption unit per moved service ("Plugins: the data of a replaced
+  # static service", below).
+  adoptUnit = id: "mailroom-plugins-adopt@${id}.service";
 
   # What the overlays of a service are built from: the static service's own
   # options while it runs, the plugin's defaults once the plugin has replaced
@@ -362,44 +370,66 @@
   };
 
   # ---- mailroom-plugins-adopt: a plugin takes over a static service's data ---
-  # Run as root by mailroom-plugins-adopt.service (below, where the unit's
-  # place in the boot and in a switch is written down). For each replaced
-  # service it copies the static service's data directory to where the
-  # plugin's unit keeps its state, once, and leaves a marker in the copy.
+  # Run as root by mailroom-plugins-adopt@<id>.service (below, where the
+  # units' place in the boot and in a switch is written down), with the id of
+  # one moved service. It copies that service's data directory to where the
+  # plugin's unit keeps its state and leaves a marker in the copy. The
+  # marker's time is the line between what was copied and what was written
+  # afterwards, on either side.
   #
   # `systemctl` comes from the unit's PATH and not from runtimeInputs, which
   # would put a store path in front of it: the script is exercised off the box
   # with a stand-in on PATH. coreutils is pinned because the steps lean on
-  # GNU's cp -a, mv -T --no-clobber, mktemp, install and sync; findutils is
-  # for the one look at whether the old directory changed after its copy.
+  # GNU's cp -a, mv -T --no-clobber, mktemp, install, touch and sync;
+  # findutils is for the looks at what changed after the marker was written.
   adoptScript = pkgs.writeShellApplication {
     name = "mailroom-plugins-adopt";
     runtimeInputs = [pkgs.coreutils pkgs.findutils];
     text = ''
-      # mailroom-plugins-adopt: each plugin that replaced a static service
-      # gets that service's data, once. It copies and never moves: the
+      # mailroom-plugins-adopt <id>: the plugin that replaced the static
+      # service <id> gets that service's data. It copies and never moves: the
       # previous generation must still boot with its data.
       umask 077
       export LC_ALL=C
 
       private=/var/lib/private
       plugins="$private/mailroom-plugins"
+      # In the plugin's directory. The marker is written with the copy and
+      # by nobody else: its time is the line between what was copied and
+      # what was written afterwards. The second file is a person's, made
+      # with `touch` to keep the plugin's state over what the static service
+      # wrote later (both_changed, below): the old directory then counts as
+      # changed only by what is newer than THAT file. Being newer than the
+      # marker itself, it also marks the directory as the plugin's own for
+      # good, which a `touch` of the marker would make this script forget.
       marker=.adopted-from-static
+      kept=.kept-over-static
 
-      ids=()
       declare -A old_dir old_unit
       ${lib.concatMapStrings (id: ''
-          ids+=(${lib.escapeShellArg id})
           old_dir[${lib.escapeShellArg id}]=${lib.escapeShellArg staticServices.${id}.dataDir}
           old_unit[${lib.escapeShellArg id}]=${lib.escapeShellArg staticServices.${id}.unit}
         '')
         replacedIds}
 
+      id="''${1:-}"
+      if [ "$#" -ne 1 ] || [ -z "$id" ] || [ -z "''${old_dir[$id]:-}" ]; then
+        echo "usage: mailroom-plugins-adopt <id>, for a service that calamoose.mailroom.plugins.replaceStatic names on this host (${lib.concatStringsSep ", " replacedIds})" >&2
+        exit 2
+      fi
+      old="''${old_dir[$id]}"
+      static_unit="''${old_unit[$id]}"
+      unit="mailroom-plugin@$id.service"
+      target="$plugins/$id"
+      # Set by plugin_stop: the plugin ran, was stopped, and is started again
+      # once it has the service's data.
+      restart=0
+
       say() {
-        echo "mailroom-plugins-adopt: $*"
+        echo "mailroom-plugins-adopt: $id: $*"
       }
       complain() {
-        echo "mailroom-plugins-adopt: $*" >&2
+        echo "mailroom-plugins-adopt: $id: $*" >&2
       }
 
       # unit_state <unit>: systemd's ActiveState of it; "inactive" for a unit
@@ -415,90 +445,183 @@
           complain "could not remove the unfinished copy $1: remove it by hand"
       }
 
-      # adopt <id>. Every step that matters is checked by hand: a function
-      # called from an `if` runs with errexit off.
-      adopt() {
-        local id="$1"
-        local old="''${old_dir[$id]}" unit="mailroom-plugin@$id.service" target="$plugins/$id"
-        local state aside work copy stale restart=0
+      # first_newer <directory> [<marker file>]: the first thing in the
+      # directory (itself included) that was changed after the marker got its
+      # time, or nothing; the marker is the one in the plugin's directory
+      # unless another is named. A file that goes away while this looks (a
+      # running plugin's temporary file) is no error.
+      first_newer() {
+        find "$1" -ignore_readdir_race -newer "''${2:-$target/$marker}" -print -quit
+      }
 
-        if [ -e "$target/$marker" ]; then
-          # Never a second copy: the plugin's state is the newer one from
-          # its first start on. The one case where it is not is said out
-          # loud: the static service ran AGAIN after the copy (the move was
-          # taken back and is now made a second time), so its directory
-          # holds files that are newer than the marker.
-          if [ ! -L "$old" ] && [ -d "$old" ] && [ -n "$(find "$old" -newer "$target/$marker" -print -quit 2>/dev/null)" ]; then
-            say "$id: adopted before, and $old has CHANGED SINCE: the static service ran again after the copy was made. The plugin keeps what it has. To give it the service's data as it is now: stop the plugin, Remove it on the dashboard with \"Also delete its data\", install it again."
-          else
-            say "$id: adopted before ($target/$marker is there): nothing to do"
-          fi
+      # plugin_stop: stop the plugin when it runs, for the time its directory
+      # is replaced, and record that it is to be started again. A plugin that
+      # is not running is left alone: a start of it that is waiting for this
+      # unit must stay queued.
+      plugin_stop() {
+        local state
+        state=$(unit_state "$unit") || {
+          complain "systemd does not say whether $unit runs: nothing was changed"
+          return 1
+        }
+        case "$state" in
+          inactive | failed) ;;
+          *)
+            say "stopping $unit ($state) to give it the static service's data"
+            systemctl stop -- "$unit" || {
+              complain "could not stop $unit: nothing was changed"
+              return 1
+            }
+            restart=1
+            ;;
+        esac
+        return 0
+      }
+
+      # set_aside <why>: the plugin's directory gets another name beside it.
+      # Nothing in it is changed or deleted.
+      set_aside() {
+        local aside
+        aside="$target.before-adopt-$(date -u +%Y%m%dT%H%M%SZ)"
+        if [ -e "$aside" ] || [ -L "$aside" ]; then
+          complain "$aside is there already: nothing was changed (start this unit again in a second)"
+          return 1
+        fi
+        mv -T --no-clobber -- "$target" "$aside" || {
+          complain "could not rename $target to $aside: nothing was copied"
+          return 1
+        }
+        if [ -e "$target" ] || [ -L "$target" ] || [ ! -e "$aside" ]; then
+          complain "$target is still there after renaming it to $aside: nothing was copied"
+          return 1
+        fi
+        say "$1: what it held is now $aside"
+        return 0
+      }
+
+      # both_changed <in the old directory> <newer than what> <in the
+      # plugin's directory>: the refusal when the static service ran again
+      # after the copy AND the plugin's directory is no longer that copy.
+      # Neither side is the newer one by any rule this script could know, so
+      # a person chooses.
+      both_changed() {
+        local stopped=""
+        if [ "$restart" = 1 ]; then
+          stopped=" $unit ran and has been stopped to look; it stays stopped."
+        fi
+        complain "adopted before, and BOTH sides have changed since: the static service ran again ($1 is newer than $2), and the plugin's directory is no longer the copy that was made ($3 is newer than $target/$marker). Nothing was copied or moved, and the plugin does not start until one of the two is chosen.$stopped To keep what the plugin has: sudo touch $target/$kept. To give the plugin the service's data as it is now: Stop the plugin on its card, then sudo mv -T $target $target.before-adopt-$(date -u +%Y%m%dT%H%M%SZ). After either: sudo systemctl start mailroom-plugins-adopt@$id, then Start on the plugin's card."
+      }
+
+      # adopt. Every step that matters is checked by hand: a function called
+      # from an `if` runs with errexit off.
+      adopt() {
+        local state since changed wrote stale work copy newest
+        local why="" recheck=0
+
+        # Never beside the service it replaces: the two would fight for the
+        # port, and for multichat each would use up the other's Twitch
+        # refresh token (Twitch replaces the token every time it is used).
+        # The unit conflicts with the old unit, so systemd has stopped that
+        # before this runs; this is the check that the stop really happened.
+        state=$(unit_state "$static_unit") || {
+          complain "systemd does not say whether $static_unit runs: nothing was copied"
+          return 1
+        }
+        case "$state" in
+          inactive | failed) ;;
+          *)
+            complain "$static_unit is $state: the static service must be stopped before its plugin may have its data, or start. Nothing was copied. Stop it (systemctl stop $static_unit) and start this unit again."
+            return 1
+            ;;
+        esac
+
+        if [ -L "$old" ] || [ ! -d "$old" ]; then
+          say "$old is not a directory (the static service kept nothing on this box, or its data was moved away): nothing to adopt, the plugin keeps what it has"
           return 0
         fi
-        if [ -L "$old" ] || [ ! -d "$old" ]; then
-          say "$id: $old is not a directory (the static service kept nothing on this box, or its data was moved away): nothing to adopt"
-          return 0
+
+        if [ -e "$target/$marker" ]; then
+          # Adopted before. From its first start on the plugin's state is
+          # the newer one and nothing is copied over it; while the old
+          # directory is as it was when the copy was made (or when a person
+          # last chose the plugin's state over it), that is all.
+          since="$target/$marker"
+          if [ "$target/$kept" -nt "$since" ]; then
+            since="$target/$kept"
+          fi
+          changed=$(first_newer "$old" "$since") || {
+            complain "could not look through $old: nothing was changed"
+            return 1
+          }
+          if [ -z "$changed" ]; then
+            say "adopted before ($since is there, and nothing in $old is newer than it): nothing to do"
+            return 0
+          fi
+          # Something in the old directory is newer: the static service RAN
+          # AGAIN after the copy was made. The move was taken back and is
+          # now made a second time, and the copy is the first move's. What
+          # the plugin starts from is decided here, not left to a line in a
+          # log that nobody has to read:
+          #   - the plugin's directory changed as well (the plugin wrote to
+          #     it, or a person chose it before): refused (both_changed);
+          #   - it is the copy as it was made: of no use to anybody. It is
+          #     set aside and the service's data is copied anew, below.
+          wrote=$(first_newer "$target") || {
+            complain "could not look through $target: nothing was changed"
+            return 1
+          }
+          if [ -n "$wrote" ]; then
+            both_changed "$changed" "$since" "$wrote"
+            return 1
+          fi
+          why="$target is the copy of an earlier move, which the plugin never wrote to, and the static service ran again after it was made ($changed is newer than the marker)"
+          recheck=1
+        elif [ -e "$target" ] || [ -L "$target" ]; then
+          # A target without the marker: the plugin was started before its
+          # service was moved here and made a state of its own. That one is
+          # kept under another name, and the plugin gets the service's data.
+          why="$target had no marker (the plugin ran before its service was moved)"
         fi
 
         # What an earlier run left half done (a power cut, a full disk).
         for stale in "$plugins/.adopt-$id."*; do
           if [ -e "$stale" ] || [ -L "$stale" ]; then
-            say "$id: removing the unfinished copy $stale of an earlier run"
+            say "removing the unfinished copy $stale of an earlier run"
             rm -rf --one-file-system -- "$stale" || {
-              complain "$id: could not remove $stale: nothing was copied"
+              complain "could not remove $stale: nothing was copied"
               return 1
             }
           fi
         done
 
-        # A target without the marker: the plugin was started before its
-        # service was moved here and made a state of its own. That one is
-        # kept under another name, and the plugin gets the service's data.
-        if [ -e "$target" ] || [ -L "$target" ]; then
-          state=$(unit_state "$unit") || {
-            complain "$id: systemd does not say whether $unit runs: nothing was changed"
-            return 1
-          }
-          case "$state" in
-            # Not running. No stop then: a start of the plugin that is
-            # waiting for this unit must stay queued.
-            inactive | failed) ;;
-            *)
-              restart=1
-              say "$id: stopping $unit ($state) to give it the static service's data"
-              systemctl stop -- "$unit" || {
-                complain "$id: could not stop $unit: nothing was changed"
-                return 1
-              }
-              ;;
-          esac
-          aside="$target.before-adopt-$(date -u +%Y%m%dT%H%M%SZ)"
-          if [ -e "$aside" ] || [ -L "$aside" ]; then
-            complain "$id: $aside is there already: nothing was changed (start this unit again in a second)"
-            return 1
+        if [ -n "$why" ]; then
+          plugin_stop || return 1
+          if [ "$recheck" = 1 ] && [ "$restart" = 1 ]; then
+            # The plugin ran on the copy until a moment ago: what it wrote
+            # while it stopped counts like anything it wrote before.
+            wrote=$(first_newer "$target") || {
+              complain "could not look through $target: the plugin is stopped, nothing else was changed"
+              return 1
+            }
+            if [ -n "$wrote" ]; then
+              both_changed "$changed" "$since" "$wrote"
+              return 1
+            fi
           fi
-          mv -T --no-clobber -- "$target" "$aside" || {
-            complain "$id: could not rename $target to $aside: nothing was copied"
-            return 1
-          }
-          if [ -e "$target" ] || [ -L "$target" ] || [ ! -e "$aside" ]; then
-            complain "$id: $target is still there after renaming it to $aside: nothing was copied"
-            return 1
-          fi
-          say "$id: $target had no marker (the plugin ran before its service was moved): what it kept is now $aside"
+          set_aside "$why" || return 1
         fi
 
         # /var/lib/private is systemd's (0700, root's): a plain mkdir -p
         # would leave it open to every user until a unit set it right.
         if [ ! -e "$private" ]; then
           install -d -m 0700 -- "$private" || {
-            complain "$id: could not create $private: nothing was copied"
+            complain "could not create $private: nothing was copied"
             return 1
           }
         fi
         if [ ! -e "$plugins" ]; then
           install -d -m 0755 -- "$plugins" || {
-            complain "$id: could not create $plugins: nothing was copied"
+            complain "could not create $plugins: nothing was copied"
             return 1
           }
         fi
@@ -508,79 +631,97 @@
         # rename that replaces nothing. Whatever stops this before the rename
         # leaves no target, so the next run starts over.
         work=$(mktemp -d -- "$plugins/.adopt-$id.XXXXXX") || {
-          complain "$id: could not write below $plugins: nothing was copied"
+          complain "could not write below $plugins: nothing was copied"
           return 1
         }
         copy="$work/$id"
         cp -a -- "$old" "$copy" || {
-          complain "$id: copying $old failed (a full disk?): the unfinished copy is removed, $old is as it was"
+          complain "copying $old failed (a full disk?): the unfinished copy is removed, $old is as it was"
           discard "$work"
           return 1
         }
         printf 'copied from %s by mailroom-plugins-adopt on %s\n' "$old" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$copy/$marker" || {
-          complain "$id: could not write the marker into the copy: the copy is removed, $old is as it was"
+          complain "could not write the marker into the copy: the copy is removed, $old is as it was"
           discard "$work"
           return 1
         }
+        # The marker's time is what later runs compare both directories
+        # with, so it has to be no earlier than anything in the old
+        # directory as it is now. It is "now", which is that on a box whose
+        # clock is right. On one whose clock is behind (a boot with an empty
+        # clock battery, before the time has come from the network) the old
+        # directory and the files copied from it, which keep their times, would
+        # look like later writes on both sides, and the next run would
+        # refuse: the marker then gets the time of the newest thing in the
+        # old directory. (The directory itself is usually that: a file that
+        # is replaced by a rename changes it last.)
+        newest=$(find "$old" -newer "$copy/$marker" -printf '%T@\n' | sort -n | tail -n 1) || {
+          complain "could not look through $old once more: the copy is removed, $old is as it was"
+          discard "$work"
+          return 1
+        }
+        if [ -n "$newest" ]; then
+          touch -d "@$newest" -- "$copy/$marker" || newest=""
+          if [ -z "$newest" ] || [ -n "$(first_newer "$old" "$copy/$marker")$(first_newer "$copy" "$copy/$marker")" ]; then
+            complain "could not give the marker the time of the newest thing in $old: the copy is removed, $old is as it was"
+            discard "$work"
+            return 1
+          fi
+          say "the clock of this box is behind the newest thing in $old: the marker has that time"
+        fi
         sync --file-system -- "$copy/$marker" || {
-          complain "$id: could not flush the copy to the disk: the copy is removed, $old is as it was"
+          complain "could not flush the copy to the disk: the copy is removed, $old is as it was"
           discard "$work"
           return 1
         }
         mv -T --no-clobber -- "$copy" "$target" || {
-          complain "$id: could not rename the copy to $target: the copy is removed, $old is as it was"
+          complain "could not rename the copy to $target: the copy is removed, $old is as it was"
           discard "$work"
           return 1
         }
         if [ -e "$copy" ] || [ ! -e "$target/$marker" ]; then
-          complain "$id: $target appeared while $old was being copied and was not replaced: the copy is removed, $old is as it was"
+          complain "$target appeared while $old was being copied and was not replaced: the copy is removed, $old is as it was"
           discard "$work"
           return 1
         fi
-        rmdir -- "$work" || complain "$id: could not remove the empty $work"
-        sync --file-system -- "$target" || complain "$id: could not flush $plugins to the disk"
-        say "$id: copied $old to $target; $old stays where it is, for the previous generation"
+        rmdir -- "$work" || complain "could not remove the empty $work"
+        sync --file-system -- "$target" || complain "could not flush $plugins to the disk"
+        say "copied $old to $target; $old stays where it is, for the previous generation"
 
         if [ "$restart" = 1 ]; then
           # --no-block: the plugin's unit waits for this one to finish.
-          say "$id: starting $unit again"
+          say "starting $unit again"
           systemctl start --no-block -- "$unit" ||
-            complain "$id: could not start $unit again: start it on the dashboard"
+            complain "could not start $unit again: start it on the dashboard"
         fi
         return 0
       }
 
-      # Never beside the service it replaces: the two would fight for the
-      # port, and for multichat each would use up the other's Twitch refresh
-      # token (Twitch replaces the token every time it is used). The unit
-      # conflicts with the old units, so systemd has stopped them before this
-      # runs; this is the check that the stop really happened.
-      for id in "''${ids[@]}"; do
-        state=$(unit_state "''${old_unit[$id]}") || {
-          complain "systemd does not say whether ''${old_unit[$id]} runs: nothing was copied"
-          exit 1
-        }
-        case "$state" in
-          inactive | failed) ;;
-          *)
-            complain "''${old_unit[$id]} is $state: the static service must be stopped before its plugin may have its data, or start. Nothing was copied. Stop it (systemctl stop ''${old_unit[$id]}) and start this unit again."
-            exit 1
-            ;;
-        esac
-      done
-
-      failed=0
-      for id in "''${ids[@]}"; do
-        if ! adopt "$id"; then
-          failed=1
-        fi
-      done
-      if [ "$failed" = 1 ]; then
-        complain "not everything was adopted (above). The plugins of the moved services do not start until this unit has run well; it runs again before every start of one of them. With the cause gone: systemctl start ${adoptUnit}, then Start on the dashboard for a plugin that still shows as stopped or starting."
+      if ! adopt; then
+        complain "not adopted (above). The plugin does not start until this unit has run well; it runs again before every start of the plugin. With the cause gone: systemctl start mailroom-plugins-adopt@$id, then Start on the plugin's card if it still shows as stopped or starting."
         exit 1
       fi
     '';
   };
+  # mailroom-plugins-adopt@<id>.service, the unit that runs the script for one
+  # moved service; nothing for a service that is not moved. Why it is ordered
+  # and wanted the way it is, and why it does not stay active, is written
+  # down where the units are defined ("Plugins: the data of a replaced static
+  # service", below).
+  adoptService = id:
+    lib.mkIf (replaced id) {
+      description = "Mailroom plugins: the data of the static service ${id}, for the plugin that replaced it";
+      wantedBy = ["multi-user.target"];
+      before = ["mailroomd.service" (pluginUnit id)];
+      after = [staticServices.${id}.unit];
+      conflicts = [staticServices.${id}.unit];
+      unitConfig.RequiresMountsFor = ["/var/lib"];
+      serviceConfig = {
+        Type = "oneshot";
+        ExecStart = "${lib.getExe adoptScript} ${id}";
+        UMask = "0077";
+      };
+    };
 
   # ---- mailroom-ctl: the operator's shortcuts over SSH ----------------------
   ingestNames = lib.attrNames cfg.ingests;
@@ -957,7 +1098,9 @@ in {
         one of the three is filled in with (./plugin-defaults.nix), opens
         their ports the way the static services had them, and puts the Nix
         daemon on idle CPU and disk scheduling, because a plugin is built on
-        the box when it is installed. By itself it moves nothing: the static
+        the box, through the daemon, when it is installed (a
+        `sudo nixos-rebuild` does not go through the daemon and is not held
+        back). By itself it moves nothing: the static
         services run on, and an install of one of the three ends stopped
         while its static service holds the port (plugins.replaceStatic).
       '';
@@ -973,8 +1116,9 @@ in {
         (whether or not the profile still enrols its module), its OBS
         overlays stay configured here under the same names and loopback
         ports, an install of its plugin starts by default, and
-        mailroom-plugins-adopt.service copies the service's data to the
-        plugin once (it never moves or changes the original). For multichat
+        mailroom-plugins-adopt@<name>.service copies the service's data to
+        the plugin once (it never moves or changes the original); the plugin
+        does not start while that unit fails. For multichat
         the go-live webhook of this module goes with the static service; the
         plugin brings its own. One service at a time, off air, in the order
         hosts/broadcast gives, which also has the way back. Needs
@@ -1367,19 +1511,29 @@ in {
     };
 
     # ---- Plugins: a build must not take the box from OBS ----------------------
-    # A plugin is built on this box when it is installed or updated, and the
-    # build (and every download for it) runs in the Nix daemon, not in the
-    # plugins' slice with its CPU ceiling. Idle scheduling for the daemon's
-    # CPU time and its disk access is what keeps such a build from taking
-    # either from OBS: it gets what nothing else wants. The same daemon does
-    # the work of a nixos-rebuild on the box, which is slower for it whenever
-    # the box is busy; a rebuild is done off air anyway (hosts/broadcast).
+    # A plugin is built on this box when it is installed or updated. The
+    # user mailroom-plugins asks for the build, and what a user other than
+    # root asks of nix is done by the Nix daemon: the builders and the
+    # downloads run there, not in the plugins' slice with its CPU ceiling.
+    # Idle scheduling for the daemon's CPU time and its disk access is what
+    # keeps such a build from taking either from OBS: it gets what nothing
+    # else wants.
+    # That is all these two options reach: what goes THROUGH the daemon (the
+    # plugin builds and list fetches of mailroom-plugins, and any other nix
+    # that is not root's). `sudo nixos-rebuild` is not among it: root's nix
+    # opens the store itself and builds in its own process tree, at normal
+    # priority (as root, `nix store info` answers "Store URL: local", not
+    # "daemon", also with the daemon's socket in place; seen with Nix 2.34,
+    # not on the box). A rebuild on the box competes with OBS for the CPU
+    # and the disk like any other program, which is the reason to rebuild
+    # off air (hosts/broadcast).
     nix.daemonCPUSchedPolicy = lib.mkIf pluginCfg.enable "idle";
     nix.daemonIOSchedClass = lib.mkIf pluginCfg.enable "idle";
 
     # ---- Plugins: the data of a replaced static service ------------------------
-    # mailroom-plugins-adopt.service runs the script above (adoptScript) for
-    # the services in plugins.replaceStatic. What it copies, per plugin id:
+    # mailroom-plugins-adopt@<id>.service, one unit for each service in
+    # plugins.replaceStatic, runs the script above (adoptScript) for that
+    # service. What it copies:
     #   multichat           /var/lib/private/multichat      (the giveaway's
     #                       pool, winners and turns, the rotated Twitch
     #                       refresh token, the YouTube quota ledger)
@@ -1387,9 +1541,11 @@ in {
     #                       the captures)
     #   cobblemon-overlay   /var/lib/cobblemon-overlay      (the attempt
     #                       counter, the cemetery)
-    # each to /var/lib/private/mailroom-plugins/<id>, the state directory of
-    # mailroom-plugin@<id>.service, when that holds no marker file
-    # .adopted-from-static and the old directory is a real directory:
+    # to /var/lib/private/mailroom-plugins/<id>, the state directory of
+    # mailroom-plugin@<id>.service. The copy holds a marker file,
+    # .adopted-from-static, and the marker's time is the line between what
+    # was copied and what either side wrote afterwards. With the old
+    # directory a real directory:
     #   - no target yet (the plugin was installed stopped, as this host's
     #     defaults have it): the old directory is copied with cp -a under a
     #     temporary name beside the target, gets the marker, and is renamed
@@ -1398,79 +1554,98 @@ in {
     #     service was moved and made a state of its own): the plugin is
     #     stopped, its directory renamed to <id>.before-adopt-<UTC time>,
     #     the copy made as above, and the plugin started again if it ran;
-    #   - the marker is there, or there is no old directory: nothing. (With
-    #     the marker there and files in the old directory that are newer
-    #     than it, the unit's log says that the static service ran again
-    #     after the copy, and how to have the plugin take its data anew.)
-    # It never moves, changes or deletes the original and never overwrites a
-    # target: the previous generation still boots with its data, and a
-    # second run changes nothing. systemd hands the copy to the plugin's
-    # dynamic user at the plugin's next start (it re-owns a state directory
-    # whose owner is another user's).
+    #   - a target with the marker, and nothing in the old directory that is
+    #     newer than the marker: nothing. That is every run after a move;
+    #   - a target with the marker, and something in the old directory IS
+    #     newer: the static service ran again after the copy was made (the
+    #     move was taken back, and is now made a second time). When the
+    #     plugin never wrote to that copy (nothing in it is newer than the
+    #     marker), the copy is renamed to <id>.before-adopt-<UTC time> and
+    #     the service's data copied anew, as above. When it did, each side
+    #     holds something the other lacks and no rule says which is right:
+    #     the unit FAILS, changes nothing, and its log names the two ways
+    #     out with the commands: `touch` a file .kept-over-static in the
+    #     plugin's directory to keep the plugin's state, or rename the
+    #     plugin's directory away to take the service's. The kept file
+    #     settles what the service had written until then and no more: a
+    #     later run of the static service is asked about again.
+    # Without an old directory there is nothing to adopt, and nothing
+    # happens. That is also how adoption ends for a service: its old
+    # directory is renamed away once the way back is no longer wanted
+    # (hosts/broadcast, step 4). Until then the old directory stays a
+    # source: a plugin directory that loses the marker (the plugin Removed
+    # with "Also delete its data", a restore that skipped the dot file) is
+    # filled from it again at the next run.
+    # The script never moves, changes or deletes the original and never
+    # overwrites a target: the previous generation still boots with its
+    # data, and a second run changes nothing. systemd hands the copy to the
+    # plugin's dynamic user at the plugin's next start (it re-owns a state
+    # directory whose owner is another user's).
     #
-    # When it runs, and what waits for it:
-    #   - before mailroomd and before the three plugins' units, at every
-    #     boot and at every switch (it is wanted by multi-user.target and
-    #     does NOT stay active, next point). The switch that moves a service
-    #     removes its static unit, and switch-to-configuration stops removed
-    #     units before it starts anything; `conflicts` and `after` on the old
-    #     unit names say the same to systemd, and the script still refuses,
-    #     with a failure, while an old unit is anything but stopped;
-    #   - the three plugins' units require it and are ordered after it (the
-    #     drop-ins below), so a plugin of a moved service does not start
-    #     when a copy failed. It must not: started on an empty directory it
-    #     would run the giveaway without its pool, and what viewers entered
-    #     in the meantime would be set aside by the next, successful, run;
+    # When a unit runs, and what waits for it:
+    #   - before mailroomd and before its plugin's unit, at every boot and at
+    #     every switch (it is wanted by multi-user.target and does NOT stay
+    #     active, last point). The switch that moves a service removes its
+    #     static unit, and switch-to-configuration stops removed units
+    #     before it starts anything; `conflicts` and `after` on the old unit
+    #     say the same to systemd, and the script still refuses, with a
+    #     failure, while the old unit is anything but stopped;
+    #   - the plugin's unit requires it and is ordered after it (the drop-in
+    #     below), so the plugin of a moved service does not start when the
+    #     copy failed or was refused. It must not: started on an empty
+    #     directory it would run the giveaway without its pool, and what
+    #     viewers entered in the meantime would be set aside by the next,
+    #     successful, run;
+    #   - one unit for each service, not one for all. A plugin whose
+    #     adoption unit fails cannot start, and is not brought back after a
+    #     crash either (next paragraph). With one unit, a copy that does not
+    #     fit on the disk for the service being moved today would take that
+    #     from the plugins that were moved last week;
     #   - no RemainAfterExit, on purpose. A unit that stayed active would be
-    #     restarted by every switch that changes its text (a new entry in
-    #     replaceStatic, a nixpkgs bump: the script's store path is in it),
-    #     and systemd passes a restart or a stop of a required unit on to
-    #     the units that require it: the plugins that are already moved
-    #     would go down with it, in the middle of whatever they do. A
+    #     restarted by every switch that changes its text (a nixpkgs bump:
+    #     the script's store path is in it), and systemd passes a restart or
+    #     a stop of a required unit on to the unit that requires it: the
+    #     plugin would go down with it, in the middle of whatever it does. A
     #     oneshot that ends is started again by every start that requires
-    #     it instead, which costs a few stat calls once the markers are
-    #     there, and its ending is not passed on to anybody.
-    # Measured with this unit and the drop-ins as rendered, under a systemd
+    #     it instead, which costs a few stat calls once the marker is there,
+    #     and its ending is not passed on to anybody.
+    # Measured with these units and drop-ins as rendered, under a systemd
     # 260 manager with stand-ins for the plugins: a start of a plugin runs
-    # the unit first and the plugin finds the copied data; a later start of
-    # another plugin, a plugin's automatic restart after a crash and a
-    # switch that changed this unit's text each run it again and leave the
-    # running plugins their processes; a failing run fails the start that
-    # asked for it, the plugin stays inactive and its state directory is not
-    # made (mailroomd starts an enabled plugin that is inactive again by
-    # itself, which runs this unit again). One wart: a plugin whose
-    # AUTOMATIC restart finds this unit failing stays "activating" with no
-    # job behind it, until it is stopped and started on the dashboard. That
-    # takes an adoption that is still due while the plugin already runs,
-    # and a start in that state is not wanted either.
-    systemd.services.mailroom-plugins-adopt = lib.mkIf (replacedIds != []) {
-      description = "Mailroom plugins: the data of the static services they replaced (${lib.concatStringsSep ", " replacedIds})";
-      wantedBy = ["multi-user.target"];
-      before = ["mailroomd.service"] ++ map pluginUnit (lib.attrNames staticServices);
-      after = map (id: staticServices.${id}.unit) replacedIds;
-      conflicts = map (id: staticServices.${id}.unit) replacedIds;
-      unitConfig.RequiresMountsFor = ["/var/lib"];
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = lib.getExe adoptScript;
-        UMask = "0077";
-      };
-    };
-    # The three plugins' units are instances of mailroom's template
+    # its unit, and no other service's, first and the plugin finds the
+    # copied data; a plugin's automatic restart after a crash and a switch
+    # that changed the units' text each run it again and leave a running
+    # plugin its process; a failing run fails the start that asked for it,
+    # the plugin stays inactive and its state directory is not made
+    # (mailroomd starts an enabled plugin that is inactive again by itself,
+    # which runs the unit again); while one service's unit fails (a copy
+    # that does not fit), the plugin of another is started, and restarted
+    # after a crash, as if nothing were wrong; and a second move starts the
+    # plugin on the service's data as it is now, or not at all until one
+    # of the two ways out is taken. One wart: a plugin whose AUTOMATIC
+    # restart finds its own unit failing stays "activating" with no job
+    # behind it, until it is started again by hand with the cause gone
+    # (Stop, then Start, on its card). That takes a refusal or a failed
+    # copy for a plugin that already runs, and a start in that state is not
+    # wanted either.
+    systemd.services."mailroom-plugins-adopt@cobblemon-overlay" = adoptService "cobblemon-overlay";
+    systemd.services."mailroom-plugins-adopt@chat-cards" = adoptService "chat-cards";
+    systemd.services."mailroom-plugins-adopt@multichat" = adoptService "multichat";
+    # A plugin's unit is an instance of mailroom's template
     # mailroom-plugin@.service; an instance gets settings of its own through
     # a drop-in. Written as unit text and not as systemd.services.<name>:
     # that would also write NixOS's default Environment= lines (PATH among
-    # them) into the drop-in, over whatever the template sets. All three get
-    # it as soon as one service is moved: the plugin of a service that is
-    # not moved yet has no business running either while the unit failed.
-    systemd.units = lib.mkIf (replacedIds != []) (lib.genAttrs (map pluginUnit (lib.attrNames staticServices)) (_: {
-      overrideStrategy = "asDropin";
-      text = ''
-        [Unit]
-        Requires=${adoptUnit}
-        After=${adoptUnit}
-      '';
-    }));
+    # them) into the drop-in, over whatever the template sets. Only the
+    # plugins of moved services get one, each for its own adoption unit.
+    systemd.units = lib.listToAttrs (map (id:
+      lib.nameValuePair (pluginUnit id) {
+        overrideStrategy = "asDropin";
+        text = ''
+          [Unit]
+          Requires=${adoptUnit id}
+          After=${adoptUnit id}
+        '';
+      })
+    replacedIds);
 
     # On every login's PATH. mailroom's own validation kit (mailroom-gpu-check)
     # is put there by its module once a host sets obs.gpu.enable; tmux is for
