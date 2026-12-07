@@ -222,10 +222,13 @@
 #      A failed unit shows at the end of the switch ("the following units
 #      failed"; the new generation is active all the same) and names its
 #      cause in that log; of the service's data it has copied all or nothing.
-#      With the cause gone, `sudo systemctl start mailroom-plugins-adopt@<id>`.
-#      The plugin cannot start before that unit has run well, so it never
-#      starts on an empty state. Every moved service has a unit of its own:
-#      one that fails holds back the plugin of its service and no other.
+#      The unit runs again before every start of the plugin, and the plugin
+#      starts only after a run that ended well, so it never starts on an
+#      empty state. With the cause gone, Start on the plugin's card is
+#      enough (`sudo systemctl start mailroom-plugins-adopt@<id>` runs the
+#      unit alone, to read its answer first). Every moved service has a unit
+#      of its own: one that fails holds back the plugin of its service and
+#      no other.
 #      At a second attempt (the move was taken back and is made again) the
 #      log has one of three things in place of the plain "copied":
 #        "adopted before (…): nothing to do"
@@ -239,7 +242,15 @@
 #            The plugin wrote to its copy AND the static service ran again.
 #            Nothing is copied or moved, and the plugin does not start until
 #            a person has chosen one of the two ("The way back").
-#   3. Start the plugin: Start on its card. Then:
+#   3. Start the plugin: Start on its card. A plugin whose adoption unit
+#      has not ended well (step 2) does not start, and its card shows it:
+#      "Starting…", after three tries "Crashing", and in the card's log the
+#      line "not started: this plugin replaced the static service <id> …",
+#      which ends with the command for the adoption unit's log; the reason
+#      and the way out are there. The plugin tries again by itself, 2 s
+#      apart at first and 15 s in the end, and starts at the first try after
+#      the cause is gone; Stop on the card ends the tries. With the plugin
+#      running:
 #        sudo mailroom-ctl status      "overlays 7 of 7 pages answer"
 #      and for the service that was moved:
 #        cobblemon-overlay   curl -s http://127.0.0.1:8082/api/state.json
@@ -309,12 +320,14 @@
 #   copies the data as it is then.
 #
 #   The plugin has run: Stop it on its card FIRST, then take the id out and
-#   switch, or boot the previous generation. A plugin left running keeps
-#   running there, and is started at its boot, beside the static service:
-#   the two fight for the port, and two multichats on one Twitch refresh
-#   token invalidate it for each other. The static service is then back with
-#   its data from the moment of step 2; what the plugin did since is in the
-#   plugin's directory. To carry that back, with both stopped:
+#   switch, or boot the previous generation. A plugin that is still switched
+#   on runs there too: whether or not the switch stops its unit, mailroomd
+#   starts a switched-on plugin whose unit is stopped, and so does a boot,
+#   beside the static service. The two fight for the port, and two
+#   multichats on one Twitch refresh token invalidate it for each other.
+#   With the plugin stopped first, the static service is back with its data
+#   from the moment of step 2; what the plugin did since is in the plugin's
+#   directory. To carry that back, with both stopped:
 #     sudo cp -a /var/lib/private/mailroom-plugins/<id>/. <the old directory>/
 #   (the old directories are named in step 4; the marker file comes along and
 #   means nothing there), then start the static unit.
@@ -322,7 +335,7 @@
 #   of step 2: the plugin wrote to it, and the static service ran after it.
 #   No rule says which of the two is right, so the adoption unit FAILS at the
 #   switch, copies and moves nothing, and the plugin does not start until one
-#   is chosen. The unit's log line ends with both commands, spelled out:
+#   is chosen. The unit's log line has both commands, spelled out:
 #     to keep what the plugin has (what the static service wrote since stays
 #     in the old directory, unused):
 #       sudo touch /var/lib/private/mailroom-plugins/<id>/.kept-over-static
@@ -331,10 +344,12 @@
 #     with the plugin stopped:
 #       sudo mv -T /var/lib/private/mailroom-plugins/<id> \
 #         /var/lib/private/mailroom-plugins/<id>.before-adopt-<time>
-#   then `sudo systemctl start mailroom-plugins-adopt@<id>`, and Start on the
-#   plugin's card. (Remove on the card with "Also delete its data" also ends
-#   in the service's data at the next install, and takes the install, its
-#   settings and its secrets along.)
+#   then Start on the plugin's card. A plugin that was left switched on has
+#   been trying all the while (its card: "Starting…", then "Crashing", step
+#   3) and starts by itself at its next try after the `touch`; before the
+#   `mv` it is stopped on its card, and Start follows. (Remove on the card
+#   with "Also delete its data" also ends in the service's data at the next
+#   install, and takes the install, its settings and its secrets along.)
 #
 #   If Twitch alerts stay off after a move in either direction: `multichat
 #   status --port 8081` says what state the channel's token is in. Then a new

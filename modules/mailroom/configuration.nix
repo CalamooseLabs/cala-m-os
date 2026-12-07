@@ -157,14 +157,18 @@
 #     service, copies the static service's data directory to the plugin's,
 #     once, before mailroomd and before the plugin may start, and never
 #     touches the original: the previous generation still boots with its
-#     data. The plugin's unit requires that unit and no other, so a plugin
-#     of a moved service does not start on an empty state when its copy
-#     failed, and the plugins of the other services are not held by it. A
-#     move that is taken back and made again is decided by the unit, not by
-#     the first copy: it copies anew when the plugin never wrote to that
-#     copy, and refuses until a person chooses when both sides have changed
-#     ("Plugins: the data of a replaced static service" below has every
-#     case).
+#     data. Every start of the plugin runs that unit first and goes on
+#     only when its last run ended well, so a plugin of a moved service
+#     does not start on an empty state when its copy failed, and the
+#     plugins of the other services are not held by it. A plugin that is
+#     switched on and held this way tries again by itself every few
+#     seconds: its card reads "Starting", after three tries "Crashing",
+#     its log says where to look, and it starts at the first try after the
+#     cause is gone. A move that is taken back and made again is decided by
+#     the unit, not by the first copy: it copies anew when the plugin never
+#     wrote to that copy, and refuses until a person chooses when both
+#     sides have changed ("Plugins: the data of a replaced static service"
+#     below has every case).
 # hosts/broadcast has the order to do it in, what to check and the way back.
 #
 # ── Ports (the defaults, as evaluated on broadcast) ─────────────────────────
@@ -260,6 +264,10 @@
   # One adoption unit per moved service ("Plugins: the data of a replaced
   # static service", below).
   adoptUnit = id: "mailroom-plugins-adopt@${id}.service";
+  # Where that unit's script says that its last run for a service ended well:
+  # a file <id>, which the plugin's unit looks for before it starts (the
+  # gate). In /run, so that nothing of it is left after a boot.
+  adoptStampDir = "/run/mailroom-plugins-adopt";
 
   # What the overlays of a service are built from: the static service's own
   # options while it runs, the plugin's defaults once the plugin has replaced
@@ -375,12 +383,15 @@
   # one moved service. It copies that service's data directory to where the
   # plugin's unit keeps its state and leaves a marker in the copy. The
   # marker's time is the line between what was copied and what was written
-  # afterwards, on either side.
+  # afterwards, on either side. A run that ends well leaves the file
+  # /run/mailroom-plugins-adopt/<id> (adoptStampDir), which every run takes
+  # away first: the plugin's unit does not start without it (adoptGate,
+  # below).
   #
   # `systemctl` comes from the unit's PATH and not from runtimeInputs, which
   # would put a store path in front of it: the script is exercised off the box
   # with a stand-in on PATH. coreutils is pinned because the steps lean on
-  # GNU's cp -a, mv -T --no-clobber, mktemp, install, touch and sync;
+  # GNU's cp -a, mv -T --no-clobber, mktemp, install, touch, sync, du and df;
   # findutils is for the looks at what changed after the marker was written.
   adoptScript = pkgs.writeShellApplication {
     name = "mailroom-plugins-adopt";
@@ -404,6 +415,9 @@
       # good, which a `touch` of the marker would make this script forget.
       marker=.adopted-from-static
       kept=.kept-over-static
+      # Outside it: <id> in here says that the last run for <id> ended well.
+      # The plugin's unit looks for it before it starts (the gate).
+      stamps=${lib.escapeShellArg adoptStampDir}
 
       declare -A old_dir old_unit
       ${lib.concatMapStrings (id: ''
@@ -421,6 +435,7 @@
       static_unit="''${old_unit[$id]}"
       unit="mailroom-plugin@$id.service"
       target="$plugins/$id"
+      stamp="$stamps/$id"
       # Set by plugin_stop: the plugin ran, was stopped, and is started again
       # once it has the service's data.
       restart=0
@@ -439,7 +454,7 @@
       }
 
       # discard <directory>: remove an unfinished copy of this script's own
-      # making. The one thing it ever deletes.
+      # making. Of what holds data, the one thing it ever deletes.
       discard() {
         rm -rf --one-file-system -- "$1" ||
           complain "could not remove the unfinished copy $1: remove it by hand"
@@ -454,18 +469,26 @@
         find "$1" -ignore_readdir_race -newer "''${2:-$target/$marker}" -print -quit
       }
 
-      # plugin_stop: stop the plugin when it runs, for the time its directory
-      # is replaced, and record that it is to be started again. A plugin that
-      # is not running is left alone: a start of it that is waiting for this
-      # unit must stay queued.
+      # plugin_stop: stop the plugin when a process of it runs, for the time
+      # its directory is replaced, and record that it is to be started again.
+      # A plugin without a process is left alone: one that is stopped or
+      # failed, and one that systemd is about to start again by itself
+      # ("activating", in auto-restart). The last is what every run sees that
+      # a waiting plugin asked for: its start is queued behind this unit and
+      # must stay queued, and a stop would also end the back-off between
+      # systemd's tries.
       plugin_stop() {
-        local state
+        local state sub
         state=$(unit_state "$unit") || {
           complain "systemd does not say whether $unit runs: nothing was changed"
           return 1
         }
-        case "$state" in
-          inactive | failed) ;;
+        sub=$(systemctl show --property=SubState --value -- "$unit") || {
+          complain "systemd does not say whether $unit runs: nothing was changed"
+          return 1
+        }
+        case "$state/$sub" in
+          inactive/* | failed/* | activating/auto-restart | activating/auto-restart-queued) ;;
           *)
             say "stopping $unit ($state) to give it the static service's data"
             systemctl stop -- "$unit" || {
@@ -491,7 +514,9 @@
           complain "could not rename $target to $aside: nothing was copied"
           return 1
         }
-        if [ -e "$target" ] || [ -L "$target" ] || [ ! -e "$aside" ]; then
+        # (-L as well: -e alone is false for a symbolic link whose
+        # destination is not there, which is a name all the same)
+        if [ -e "$target" ] || [ -L "$target" ] || { [ ! -e "$aside" ] && [ ! -L "$aside" ]; }; then
           complain "$target is still there after renaming it to $aside: nothing was copied"
           return 1
         fi
@@ -509,13 +534,13 @@
         if [ "$restart" = 1 ]; then
           stopped=" $unit ran and has been stopped to look; it stays stopped."
         fi
-        complain "adopted before, and BOTH sides have changed since: the static service ran again ($1 is newer than $2), and the plugin's directory is no longer the copy that was made ($3 is newer than $target/$marker). Nothing was copied or moved, and the plugin does not start until one of the two is chosen.$stopped To keep what the plugin has: sudo touch $target/$kept. To give the plugin the service's data as it is now: Stop the plugin on its card, then sudo mv -T $target $target.before-adopt-$(date -u +%Y%m%dT%H%M%SZ). After either: sudo systemctl start mailroom-plugins-adopt@$id, then Start on the plugin's card."
+        complain "adopted before, and BOTH sides have changed since: the static service ran again ($1 is newer than $2), and the plugin's directory is no longer the copy that was made ($3 is newer than $target/$marker). Nothing was copied or moved, and the plugin does not start until one of the two is chosen.$stopped To keep what the plugin has: sudo touch $target/$kept. To give the plugin the service's data as it is now: Stop the plugin on its card, then sudo mv -T $target $target.before-adopt-$(date -u +%Y%m%dT%H%M%SZ). After either: Start on the plugin's card. (A plugin whose card reads Starting or Crashing is waiting for this choice: it tries again by itself every few seconds and starts at its first try after the choice.)"
       }
 
       # adopt. Every step that matters is checked by hand: a function called
       # from an `if` runs with errexit off.
       adopt() {
-        local state since changed wrote stale work copy newest
+        local state since changed wrote stale work copy newest need free
         local why="" recheck=0
 
         # Never beside the service it replaces: the two would fight for the
@@ -580,6 +605,9 @@
           # A target without the marker: the plugin was started before its
           # service was moved here and made a state of its own. That one is
           # kept under another name, and the plugin gets the service's data.
+          # (An EMPTY one is no state: systemd makes the directory for every
+          # start of the plugin, also for one that the gate then refuses. It
+          # is removed instead, below.)
           why="$target had no marker (the plugin ran before its service was moved)"
         fi
 
@@ -608,7 +636,13 @@
               return 1
             fi
           fi
-          set_aside "$why" || return 1
+          # rmdir takes a directory only while nothing is in it, so the test
+          # for "empty" and the removal are one step.
+          if [ "$recheck" = 0 ] && [ ! -L "$target" ] && [ -d "$target" ] && rmdir -- "$target" 2>/dev/null; then
+            say "$target had no marker and was empty (systemd makes it for a start of the plugin, also for one that is then refused): removed"
+          else
+            set_aside "$why" || return 1
+          fi
         fi
 
         # /var/lib/private is systemd's (0700, root's): a plain mkdir -p
@@ -624,6 +658,26 @@
             complain "could not create $plugins: nothing was copied"
             return 1
           }
+        fi
+
+        # Room for the copy, asked before it is tried: a plugin that waits
+        # for its data starts this unit again every few seconds, and a copy
+        # that cannot fit would fill the disk and empty it again each time,
+        # under everything else that writes there. du's and df's numbers, in
+        # KiB. The copy has to leave a tenth of its own size and 64 MB free,
+        # which also covers what the two numbers do not show (the
+        # directories themselves, another block size).
+        need=$(du -sk -- "$old" | cut -f1) || need=""
+        free=$(df -k --output=avail -- "$plugins" | tail -n 1 | tr -d ' ') || free=""
+        case "$need" in "" | *[!0-9]*) need="" ;; esac
+        case "$free" in "" | *[!0-9]*) free="" ;; esac
+        if [ -z "$need" ] || [ -z "$free" ]; then
+          complain "could not measure $old, or the room below $plugins: nothing was copied"
+          return 1
+        fi
+        if [ "$free" -lt $((need + need / 10 + 65536)) ]; then
+          complain "no room for the copy: $old holds $(((need + 1023) / 1024)) MB and $plugins has $((free / 1024)) MB free (the copy must leave a tenth of its size and 64 MB). Nothing was copied, $old is as it was. Make room on that disk."
+          return 1
         fi
 
         # The copy is made under a name no plugin can have, gets the marker,
@@ -687,20 +741,54 @@
         rmdir -- "$work" || complain "could not remove the empty $work"
         sync --file-system -- "$target" || complain "could not flush $plugins to the disk"
         say "copied $old to $target; $old stays where it is, for the previous generation"
-
-        if [ "$restart" = 1 ]; then
-          # --no-block: the plugin's unit waits for this one to finish.
-          say "starting $unit again"
-          systemctl start --no-block -- "$unit" ||
-            complain "could not start $unit again: start it on the dashboard"
-        fi
         return 0
       }
 
+      # The word of an earlier run goes first: whatever ends this one early,
+      # the plugin does not start on it.
+      rm -f -- "$stamp" || {
+        complain "could not remove $stamp, the note of an earlier run: nothing was looked at"
+        exit 1
+      }
       if ! adopt; then
-        complain "not adopted (above). The plugin does not start until this unit has run well; it runs again before every start of the plugin. With the cause gone: systemctl start mailroom-plugins-adopt@$id, then Start on the plugin's card if it still shows as stopped or starting."
+        complain "not adopted (above). The plugin does not start while this stands: every start of it runs this unit first, and a plugin that is switched on tries again by itself every few seconds (its card reads Starting, then Crashing, and its log points here). With the cause gone it starts at its next try, or at once with Start on its card."
         exit 1
       fi
+      if ! install -d -m 0755 -- "$stamps" || ! date -u +%Y-%m-%dT%H:%M:%SZ >"$stamp"; then
+        complain "could not write $stamp, which the plugin's unit looks for before it starts: the plugin does not start. The data is as this run left it (above)."
+        exit 1
+      fi
+      if [ "$restart" = 1 ]; then
+        # --no-block: the plugin's unit waits for this one to finish.
+        say "starting $unit again"
+        systemctl start --no-block -- "$unit" ||
+          complain "could not start $unit again: start it on the dashboard"
+      fi
+    '';
+  };
+  # What the plugin of a moved service runs before every start, as root
+  # (ExecStartPre=+ in its drop-in, below): the start goes on only when the
+  # last run of the adoption script for that service ended well. That is the
+  # whole refusal. It is here and not in a Requires= on the adoption unit
+  # because of what each leaves behind: a start that fails for a dependency
+  # leaves the plugin's unit "inactive", which is the state in which
+  # mailroomd starts an enabled plugin, a second later and for ever, with a
+  # card that reads "Starting" and no reason (measured with mailroomd's own
+  # reconciler: 60 starts in 60 s). A start that fails HERE makes the unit
+  # one that systemd restarts by itself (Restart=always in mailroom's
+  # template, 2 s to 15 s apart), which mailroomd leaves alone and shows as
+  # "Crashing" after three tries, with this line in the card's log.
+  adoptGate = pkgs.writeShellApplication {
+    name = "mailroom-plugins-adopt-gate";
+    runtimeInputs = [];
+    text = ''
+      # mailroom-plugins-adopt-gate <id>
+      id="''${1:-}"
+      if [ -n "$id" ] && [ -e ${lib.escapeShellArg adoptStampDir}/"$id" ]; then
+        exit 0
+      fi
+      echo "not started: this plugin replaced the static service $id, and that service's data has not been handed to it (the last run of mailroom-plugins-adopt@$id.service did not end well). The reason and the way out are in that unit's log: sudo journalctl -u mailroom-plugins-adopt@$id -n 20. This start is tried again by itself." >&2
+      exit 1
     '';
   };
   # mailroom-plugins-adopt@<id>.service, the unit that runs the script for one
@@ -715,6 +803,13 @@
       before = ["mailroomd.service" (pluginUnit id)];
       after = [staticServices.${id}.unit];
       conflicts = [staticServices.${id}.unit];
+      # Every start of the plugin starts this unit first, the automatic
+      # restarts of a plugin that keeps dying among them, and mailroom's
+      # template has no start limit for the plugin. systemd's default for
+      # this unit (5 starts in 10 s) would be the one limit in that chain: a
+      # plugin restarted a few times in a row would find this unit refused,
+      # with nothing wrong with the data.
+      startLimitIntervalSec = 0;
       unitConfig.RequiresMountsFor = ["/var/lib"];
       serviceConfig = {
         Type = "oneshot";
@@ -1553,7 +1648,11 @@ in {
     #   - a target without the marker (the plugin was started before its
     #     service was moved and made a state of its own): the plugin is
     #     stopped, its directory renamed to <id>.before-adopt-<UTC time>,
-    #     the copy made as above, and the plugin started again if it ran;
+    #     the copy made as above, and the plugin started again if it ran.
+    #     An EMPTY one is removed instead of renamed: systemd makes the
+    #     directory for every start of the plugin, also for a start that
+    #     is then refused (the gate, below), and there is nothing in it to
+    #     keep;
     #   - a target with the marker, and nothing in the old directory that is
     #     newer than the marker: nothing. That is every run after a move;
     #   - a target with the marker, and something in the old directory IS
@@ -1578,7 +1677,11 @@ in {
     # filled from it again at the next run.
     # The script never moves, changes or deletes the original and never
     # overwrites a target: the previous generation still boots with its
-    # data, and a second run changes nothing. systemd hands the copy to the
+    # data, and a second run changes nothing. What it removes is a copy of
+    # its own that it could not finish, and a plugin directory with
+    # nothing in it. Before it copies it asks whether the copy fits (the
+    # data's size, a tenth more, and 64 MB to spare) and fails without
+    # writing anything when it does not. systemd hands the copy to the
     # plugin's dynamic user at the plugin's next start (it re-owns a state
     # directory whose owner is another user's).
     #
@@ -1590,43 +1693,70 @@ in {
     #     before it starts anything; `conflicts` and `after` on the old unit
     #     say the same to systemd, and the script still refuses, with a
     #     failure, while the old unit is anything but stopped;
-    #   - the plugin's unit requires it and is ordered after it (the drop-in
-    #     below), so the plugin of a moved service does not start when the
-    #     copy failed or was refused. It must not: started on an empty
-    #     directory it would run the giveaway without its pool, and what
-    #     viewers entered in the meantime would be set aside by the next,
+    #   - before every start of its plugin: the plugin's unit wants it and
+    #     is ordered after it (the drop-in below), so each start, the
+    #     automatic restart after a crash among them, gets a new answer
+    #     from it. The answer is a file: a run that ends well writes
+    #     /run/mailroom-plugins-adopt/<id>, every run removes it first, and
+    #     the gate (adoptGate, ExecStartPre= of the plugin's unit through
+    #     the same drop-in) lets the plugin start only while it is there.
+    #     So the plugin of a moved service does not start when the copy
+    #     failed or was refused. It must not: started on an empty directory
+    #     it would run the giveaway without its pool, and what viewers
+    #     entered in the meantime would be set aside by the next,
     #     successful, run;
+    #   - wanted and gated, not required. With Requires= a failed run fails
+    #     the plugin's start as a dependency and leaves its unit
+    #     "inactive", and an enabled plugin whose unit is inactive is what
+    #     mailroomd starts, one second later, every second (adoptGate has
+    #     the numbers). A start that the gate refuses fails in the unit
+    #     itself, and mailroom's template restarts that by itself with a
+    #     back-off of 2 s to 15 s: a state mailroomd leaves alone. The
+    #     card reads "Starting", after three tries "Crashing" (a state
+    #     mailroom's alert watch is told of), its log has the gate's line
+    #     with where to look, and the plugin starts by itself at the first
+    #     try after the cause is gone. While it waits, this unit runs at each
+    #     try, four times a minute at the end: for a refusal that is two
+    #     looks through the directories and its lines in the journal
+    #     (about 6 KB a minute), which is why the copy is not tried
+    #     without room for it. Wants= also keeps a stop or restart of this
+    #     unit by hand from reaching the plugin;
+    #   - no start limit (adoptService): it runs at every start of the
+    #     plugin, and the plugin has none;
     #   - one unit for each service, not one for all. A plugin whose
-    #     adoption unit fails cannot start, and is not brought back after a
-    #     crash either (next paragraph). With one unit, a copy that does not
-    #     fit on the disk for the service being moved today would take that
-    #     from the plugins that were moved last week;
-    #   - no RemainAfterExit, on purpose. A unit that stayed active would be
-    #     restarted by every switch that changes its text (a nixpkgs bump:
-    #     the script's store path is in it), and systemd passes a restart or
-    #     a stop of a required unit on to the unit that requires it: the
-    #     plugin would go down with it, in the middle of whatever it does. A
-    #     oneshot that ends is started again by every start that requires
-    #     it instead, which costs a few stat calls once the marker is there,
-    #     and its ending is not passed on to anybody.
-    # Measured with these units and drop-ins as rendered, under a systemd
-    # 260 manager with stand-ins for the plugins: a start of a plugin runs
-    # its unit, and no other service's, first and the plugin finds the
-    # copied data; a plugin's automatic restart after a crash and a switch
-    # that changed the units' text each run it again and leave a running
-    # plugin its process; a failing run fails the start that asked for it,
-    # the plugin stays inactive and its state directory is not made
-    # (mailroomd starts an enabled plugin that is inactive again by itself,
-    # which runs the unit again); while one service's unit fails (a copy
-    # that does not fit), the plugin of another is started, and restarted
-    # after a crash, as if nothing were wrong; and a second move starts the
-    # plugin on the service's data as it is now, or not at all until one
-    # of the two ways out is taken. One wart: a plugin whose AUTOMATIC
-    # restart finds its own unit failing stays "activating" with no job
-    # behind it, until it is started again by hand with the cause gone
-    # (Stop, then Start, on its card). That takes a refusal or a failed
-    # copy for a plugin that already runs, and a start in that state is not
-    # wanted either.
+    #     adoption unit fails does not start. With one unit, a copy that
+    #     does not fit on the disk for the service being moved today would
+    #     take that from the plugins that were moved last week;
+    #   - no RemainAfterExit, on purpose. A start of a unit that is still
+    #     active does nothing, so a unit that stayed active would not look
+    #     again when the plugin starts, and its note would be the word of
+    #     the boot. A oneshot that ends is run again by every start that
+    #     wants it, which costs a few stat calls once the marker is there.
+    # Measured with these units and drop-ins as rendered, the script and
+    # the gate, under a systemd 260 manager with a stand-in for the plugin
+    # (mailroom's restart settings and StateDirectory=) and one for
+    # mailroomd's reconciler (start what is "inactive", look again a
+    # second later): a start of a plugin runs its unit, and no other
+    # service's, first and the plugin finds the copied data; a plugin's
+    # automatic restart after a crash and a switch that changed the units'
+    # text each run it again and leave a running plugin its process, and
+    # so do a stop and a restart of the adoption unit by hand; a plugin
+    # whose process dies right after every start, restarted by hand twice
+    # in ten seconds, goes on being restarted as without the drop-in. A
+    # second move with both sides changed, then Start: in 60 s two starts
+    # were sent (the operator's, and one of mailroomd's while the first
+    # still waited), the script ran 8 times, the plugin's process never,
+    # and the plugin was up 6 s after the `touch` that chose its state,
+    # with nothing else done; Stop on the card ends the tries. A copy
+    # without room: refused 7 times in 45 s with the disk's use unchanged
+    # throughout, and the plugin up with the data 6 s after room was made.
+    # While one service's unit fails, the plugin of another is started,
+    # and restarted after a crash, as if nothing were wrong. A plugin that
+    # runs, or sits between two automatic restarts, on a state of its own
+    # at the switch that moves its service ends up running on the
+    # service's data, its own set aside. Not exercised: systemd as PID 1
+    # with the real template (DynamicUser, the log namespace), and
+    # mailroomd itself beside it.
     systemd.services."mailroom-plugins-adopt@cobblemon-overlay" = adoptService "cobblemon-overlay";
     systemd.services."mailroom-plugins-adopt@chat-cards" = adoptService "chat-cards";
     systemd.services."mailroom-plugins-adopt@multichat" = adoptService "multichat";
@@ -1635,14 +1765,21 @@ in {
     # a drop-in. Written as unit text and not as systemd.services.<name>:
     # that would also write NixOS's default Environment= lines (PATH among
     # them) into the drop-in, over whatever the template sets. Only the
-    # plugins of moved services get one, each for its own adoption unit.
+    # plugins of moved services get one, each for its own adoption unit:
+    # the unit is wanted and waited for, and the gate is added to the
+    # template's ExecStartPre=. It runs after mailroom's stager, which
+    # writes to the unit's runtime directory and nowhere in its state
+    # directory: a start that ends at the gate leaves that one empty.
     systemd.units = lib.listToAttrs (map (id:
       lib.nameValuePair (pluginUnit id) {
         overrideStrategy = "asDropin";
         text = ''
           [Unit]
-          Requires=${adoptUnit id}
+          Wants=${adoptUnit id}
           After=${adoptUnit id}
+
+          [Service]
+          ExecStartPre=+${lib.getExe adoptGate} ${id}
         '';
       })
     replacedIds);
