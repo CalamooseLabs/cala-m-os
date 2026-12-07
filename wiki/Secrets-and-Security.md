@@ -219,6 +219,14 @@ Cobblemon Overlay has none. After the move a value rotated in Proton Pass has to
 
 **What a reinstall loses.** Reinstalling `broadcast-proxy` wipes `/var/lib` with the disk: the accounts, sessions and logs, the upstream token and the tunnel key are gone, and the bring-up in the host's header is done again (a new public key into `settings.nix`, the token copy, the first account). On `broadcast` the rows above are on that box's disk and nowhere else. Its generated tokens and its tunnel key can be made again (new values to hand out, a new public key to commit); a plugin's settings, secrets and data cannot, so back up `/var/lib/mailroom/plugins` and `/var/lib/private/mailroom-plugins`.
 
+**When `broadcast-proxy` may be taken over** (the box itself: a login nobody made, an account nobody added; an account in the wrong hands is shut, and its sessions ended, with `sudo mailroom-proxy user disable <name>`). Whoever holds that box holds the upstream token and the tunnel key and is a full operator of the stream until `broadcast` stops listening to it. The header of `hosts/broadcast-proxy/configuration.nix` has the steps under "When this box may be taken over"; in short, in this order:
+
+1. On `broadcast`, at once and on air too: `sudo systemctl stop wireguard-wg-mailroom`. The tunnel interface is gone, nothing from the proxy (or from a copy of its key and token) reaches the dashboard, and the show and the LAN dashboard carry on. A boot or a switch of `broadcast` starts the tunnel again: before either, do step 3 or set `calamoose.mailroom.proxy.enable = false`.
+2. Copy the proxy's log files (`/var/lib/mailroom-proxy/log`) and its journal off the box before anything is wiped; the header has the lines, over SSH and from Hetzner's Rescue system.
+3. Off air: a new upstream credential on `broadcast` (the first row of the table above, without the copy).
+4. Reinstall the proxy.
+5. Its bring-up again: the new tunnel key into `settings.nix` and both hosts deployed, the token copy, and the accounts made again with new passwords.
+
 ---
 
 ## Secret inventory

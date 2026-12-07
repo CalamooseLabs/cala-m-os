@@ -39,7 +39,8 @@
 #     factor on that account.
 #   - What still holds when this box is taken over: broadcast's side of the
 #     tunnel. This box reaches tcp 8740 there, the dashboard, and nothing else
-#     on broadcast or behind it.
+#     on broadcast or behind it. What to do then, in order, is "When this box
+#     may be taken over" below.
 #   - This box holds no secret of this repository: no Proton PAT, no GitHub
 #     token, no agenix identity (enableSecrets = false). What it holds is
 #     made on it (the accounts, sessions and logs, the tunnel key) or copied
@@ -96,6 +97,13 @@
 #        sudo --preserve-env=SSH_AUTH_SOCK nix run github:nix-community/nixos-anywhere -- \
 #          --flake .#broadcast-proxy --target-host root@<ipv4> --build-on local
 #        ssh-keygen -R <ipv4>
+#        sudo ssh-keygen -R <ipv4>
+#      The last two lines forget the host keys this address had before (the
+#      Rescue system's, and on a reinstall the old installation's): in your
+#      list and in root's, because the updates run ssh as root (sudo
+#      nixos-rebuild) and root's ssh keeps its own, /root/.ssh/known_hosts.
+#      On a first install root has no entry yet, and the second line answers
+#      "not found" (or that the file is not there): that is fine.
 #      --build-on local is what keeps the private input off the server:
 #      devbox evaluates and builds the system, and the server is sent the
 #      finished closure. nixos-anywhere turns Rescue into a NixOS installer
@@ -221,15 +229,24 @@
 # The logs are files in /var/lib/mailroom-proxy/log (JSON lines; four
 # streams: security, actions, attempts, requests; 90 days and 272 MB at
 # most), read with `mailroom-proxy log` (--stream, --user, --address,
-# --since) or on the gateway's page. Sign-ins, account changes and actions
-# are also in the journal, where the service user cannot rewrite them:
-# `journalctl -u mailroom-proxy`. Caddy writes no access log for the site.
-# SSH logins to this box are in `journalctl -u sshd`.
+# --since) or on the gateway's page. What the daemon records is also in the
+# journal, where the service user cannot rewrite it: sign-ins (failed ones
+# too), sessions, locks, device links and actions, with
+# `journalctl -u mailroom-proxy`. Account changes and a new upstream token
+# are NOT there: the CLI makes those and writes its record (account.*,
+# upstream.token, with who ran the command) into the security log file
+# alone. The journal's trace of one is sudo's line for the command:
+# `journalctl -t sudo`. Caddy writes no access log for the site. SSH logins
+# to this box are in `journalctl -u sshd`.
 #
 # A rebuild, a restart of the daemon and a reboot sign nobody out: the
 # sessions are on disk. While the daemon restarts, a request waits up to 5 s
 # in Caddy and then gets "The sign-in gateway is restarting"; what was open
 # as a stream (the OBS desktop, a download) is cut and opened again by hand.
+# A rebuild that changes Caddy's configuration or package restarts Caddy
+# (its admin API is off, so it cannot reload: modules/mailroom-proxy): the
+# site does not answer for the moment that takes, and streams are cut the
+# same way.
 # A session ends by itself after 12 hours without use (30 minutes when the
 # sign-in was ticked "Shared computer"), and a week after the sign-in: then
 # at the first ten minutes without a request, so not in the middle of a show,
@@ -269,12 +286,69 @@
 # The first install again, from step 4 (same server: the IPv4 and the DNS
 # record stay). It wipes /var/lib with the disk: the accounts, the sessions
 # and logs, the upstream token and the tunnel key are gone, and so are the SSH
-# host keys. Afterwards: bring-up step 1 (a NEW public key into settings.nix,
-# both hosts again), step 3 and step 4. A server that is deleted and created
-# anew also gets a new IPv4: the A record and broadcastProxy.endpoint.
+# host keys. The new host keys are why step 5 has BOTH `ssh-keygen -R <ipv4>`
+# and `sudo ssh-keygen -R <ipv4>`: every update so far ran ssh as root, so
+# root's known_hosts holds the old key, and without the second line the next
+# update stops at "REMOTE HOST IDENTIFICATION HAS CHANGED". Afterwards:
+# bring-up step 1 (a NEW public key into settings.nix, both hosts again),
+# step 3 and step 4. A server that is deleted and created anew also gets a
+# new IPv4: the A record and broadcastProxy.endpoint.
 # `sudo cala-reinstall` is on this box like on every physical host, but the
 # installer it boots evaluates the flake on the box, which needs the GitHub
 # token this box does not have: not the route here.
+#
+# ── When this box may be taken over ─────────────────────────────────────────
+# Not for an account in the wrong hands: `sudo mailroom-proxy user disable
+# <name>` shuts that and ends its sessions at once ("Day to day"). This is
+# for the box itself: a login nobody made, an account nobody added, files
+# that changed. Whoever holds the box holds the upstream token and the tunnel
+# key, and is a full operator of the stream ("Trust") until broadcast stops
+# listening to it. In this order:
+#   1. On broadcast, at once, on air too:
+#        ssh hub@10.2.10.2 sudo systemctl stop wireguard-wg-mailroom
+#      That takes the tunnel interface away on broadcast's side. From then on
+#      nothing this box does reaches the dashboard, and neither does anything
+#      done elsewhere with a copy of its key and token. No unit of mailroom
+#      depends on the tunnel: the show, the feeds and the dashboard on the
+#      LAN carry on. It stays stopped until broadcast's next boot or switch,
+#      and both start it again: before either, do step 3, or have
+#      calamoose.mailroom.proxy.enable = false in hosts/broadcast for that
+#      switch (no tunnel at all then, and mailroomd takes no proxy token).
+#      When nobody who can reach broadcast is at hand (its sshd is on the
+#      LAN): power this server off in the Hetzner Cloud Console. That stops
+#      this box, not a copy of its key and token, so the line above still
+#      follows as soon as somebody can.
+#   2. Keep the record, before step 4 wipes the log files and the journal
+#      with the disk. From the running box:
+#        ssh hub@<ipv4> sudo tar -C /var/lib/mailroom-proxy -cz log > proxy-log.tgz
+#        ssh hub@<ipv4> 'sudo journalctl -o json | gzip' > proxy-journal.json.gz
+#      (the whole journal, one JSON object per line: the gateway, sshd, sudo).
+#      Or, when the box is off or not to be logged in to, from Rescue (first
+#      install, step 5; `ssh-keygen -R <ipv4>` first, Rescue has a host key
+#      of its own):
+#        ssh root@<ipv4> mount -o ro /dev/disk/by-partlabel/disk-main-root /mnt
+#        ssh root@<ipv4> tar -C /mnt -cz var/lib/mailroom-proxy/log var/log/journal > proxy-record.tgz
+#      (`journalctl -D <unpacked>/var/log/journal/<id>` reads the journal in
+#      it.) Read all of it as what an intruder may have left: the service
+#      user can rewrite the log files but not the journal, root both.
+#   3. Off air: a new upstream token on broadcast, the two lines of
+#      "Rotating" (its copy to this box waits for step 5). The old token is
+#      then worth nothing, wherever a copy of it is.
+#   4. Reinstall this box ("Reinstalling"). If the way in is not known it may
+#      have been the Hetzner account, whose console is a shell as hub: a new
+#      password and second factor there first.
+#   5. Bring-up steps 1, 3 and 4 again. Step 1 puts this box's NEW tunnel
+#      key into settings.nix and deploys both hosts: that starts broadcast's
+#      tunnel again, and broadcast then talks to the new key only. Step 4
+#      makes the accounts again, each with a new password and, where it had
+#      one, the authenticator app set up anew: users.json held the password
+#      hashes and the authenticator secrets, and a daemon that was taken
+#      over saw every password typed into it.
+# What an operator reads on the dashboard is also known to whoever held the
+# box: the guests' keys and the obs-websocket password. They are broadcast's
+# to replace, and they work only where the ingests and obs-websocket are
+# reached: on the LAN and through what the router forwards (hosts/broadcast,
+# publicHost).
 #
 # Log in as `hub` with the YubiKey sk keys (users/webmaster). Each SSH
 # connection needs one touch. hub has no password (there is no secrets
@@ -329,8 +403,8 @@ in {
       # IPv4 is also settings.nix broadcastProxy.endpoint, what broadcast
       # dials.
       calamoose.hetznerCloud = {
-        ipv4Address = null; # e.g. "203.0.113.10"
-        ipv6Address = null; # e.g. "2a01:4f8:c012:3456::1/64"
+        ipv4Address = null; # for example "203.0.113.10"
+        ipv6Address = null; # for example "2a01:4f8:c012:3456::1/64"
       };
     };
 

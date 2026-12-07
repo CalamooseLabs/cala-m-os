@@ -18,7 +18,8 @@
 #                             by Caddy itself) and redirects http. HTTP/1.1
 #                             and HTTP/2 only: the mailroom module turns
 #                             HTTP/3 off for Caddy as a whole, so 443/udp
-#                             stays closed.
+#                             stays closed. Its admin API is off (below,
+#                             "Caddy"), so a changed Caddyfile restarts it.
 #   mailroom-proxy.service    mailroom-proxyd: the sign-in page, the accounts,
 #                             sessions, locks and logs, and the forwarding to
 #                             the dashboard. User "mailroom-proxy".
@@ -39,11 +40,20 @@
 #      With a session the request goes on to http://10.3.10.2:8740, with the
 #      upstream token and the account's name added and the gateway's own
 #      cookies taken out.
-#   3. The way out is closed twice. The unit may send to loopback and to
-#      10.3.10.2 and nowhere else (IPAddressDeny=any: no DNS, nothing on the
-#      Internet, whatever the daemon is talked into), and the tunnel's fence
-#      lets only this user open connections into the tunnel, and only to
-#      tcp 8740.
+#   3. Where the daemon can connect to is closed twice. The unit's packets go
+#      to loopback and to 10.3.10.2 and nowhere else (IPAddressDeny=any: no
+#      host on the Internet, whatever the daemon is talked into), and the
+#      tunnel's fence lets only this user open connections into the tunnel,
+#      and only to tcp 8740.
+#      Loopback is this box, so what listens on it counts. Today that is
+#      sshd (keys only), Caddy's two ports and the box's resolver
+#      (systemd-resolved, 127.0.0.53). Caddy's admin API would be one more,
+#      and is turned off for that reason (below, "Caddy").
+#      What this does not close: a daemon that was taken over can still have
+#      names looked up by the resolver, a slow way to pass data out, and can
+#      put what it knows into the answer to a request that came in through
+#      Caddy. The filter keeps it from opening connections of its own; it
+#      does not keep on the box what the daemon can read.
 #   4. mailroomd on broadcast takes the upstream token from this box's tunnel
 #      address alone (modules/mailroom, "From outside the LAN") and writes the
 #      account's name into its own activity log.
@@ -65,9 +75,15 @@
 #                     security (sign-ins, sessions, locks, account changes),
 #                     actions (what signed-in people changed), attempts
 #                     (failed and refused sign-ins), requests (reads, per
-#                     minute). The first three are copied to the journal too
+#                     minute). The daemon also prints what it writes to the
+#                     first two, and each failed sign-in, into the journal
 #                     (journalctl -u mailroom-proxy), where the service user
-#                     cannot rewrite them.
+#                     cannot rewrite it. Account changes and a new upstream
+#                     token are NOT in that copy: the CLI makes them and
+#                     appends its record (account.*, upstream.token, with
+#                     who ran the command) to the security file alone. The
+#                     journal's trace of one is sudo's line for the command
+#                     (journalctl -t sudo).
 # Beside it: /var/lib/caddy (the certificate and the Let's Encrypt account;
 # Caddy gets both again by itself) and /var/lib/wireguard/mailroom.key (this
 # end's private key; modules/mailroom-tunnel).
@@ -185,6 +201,26 @@ in {
       # The e-mail is the Let's Encrypt account's, where expiry notices go.
       services.caddy.email = cala-m-os.globals.defaultEmail;
 
+      # Caddy's admin API is off. Left alone, Caddy listens for it on
+      # localhost:2019 without authentication, and whoever reaches it replaces
+      # Caddy's whole configuration (POST /load). Loopback is the one place
+      # besides broadcast that the gateway's unit may send to
+      # (IPAddressAllow=localhost, the mailroom module's), and Caddy has no
+      # such filter: a daemon that was taken over could have made Caddy
+      # forward to any host on the Internet, which is the way out its own
+      # filter closes, or serve /var/lib/caddy, the certificate's private key
+      # included.
+      # nixpkgs uses that API for one thing, `caddy reload` at a switch that
+      # changed the Caddyfile, so that is off with it: such a switch restarts
+      # Caddy instead. The site is away for the moment that takes and what
+      # was open as a stream is cut, as when the daemon restarts; the
+      # certificate is on disk and is not asked for again. The build-time
+      # check below fails when the generated Caddyfile leaves the API on.
+      services.caddy.globalConfig = ''
+        admin off
+      '';
+      services.caddy.enableReload = false;
+
       # nixpkgs' Caddy module only formats the Caddyfile (`caddy fmt`), which
       # takes unknown directives and unbalanced braces. This runs `caddy
       # validate` on the generated file with the service's own binary, so a
@@ -198,12 +234,25 @@ in {
       # here, where it is seen. HOME is where Caddy puts its data directory,
       # and the sandbox's does not exist: this Caddy (2.11) validates without
       # writing there, and one that starts to must not fail the build for it.
+      # The second step reads the same file the way Caddy will (`caddy adapt`
+      # prints the JSON it runs from) and wants the admin API off in it.
+      # `admin off` above is one of three definitions of
+      # services.caddy.globalConfig (nixpkgs' own, the mailroom module's and
+      # this file's) that are joined into the file's global block: a change
+      # in any of the three that loses it must not reach the box unseen.
       system.checks = [
-        (pkgs.runCommand "mailroom-proxy-caddyfile-validate" {nativeBuildInputs = [config.services.caddy.package];} ''
-          export HOME=$TMPDIR
-          caddy validate --adapter caddyfile --config ${config.services.caddy.configFile}
-          touch $out
-        '')
+        (pkgs.runCommand "mailroom-proxy-caddyfile-validate" {
+            nativeBuildInputs = [config.services.caddy.package pkgs.jq];
+          } ''
+            export HOME="$TMPDIR"
+            caddy validate --adapter caddyfile --config ${config.services.caddy.configFile}
+            if ! caddy adapt --adapter caddyfile --config ${config.services.caddy.configFile} |
+              jq -e '.admin.disabled == true' > /dev/null; then
+              echo "mailroom-proxy: the generated Caddyfile leaves Caddy's admin API on (modules/mailroom-proxy sets \"admin off\")" >&2
+              exit 1
+            fi
+            touch "$out"
+          '')
       ];
     })
   ];

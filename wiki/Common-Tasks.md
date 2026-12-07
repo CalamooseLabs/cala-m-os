@@ -184,12 +184,13 @@ sudo mailroom-proxy revoke --id <ID>         # ends one session at once (revoke 
 sudo mailroom-proxy log --follow             # sign-ins, sessions, locks and what people changed, as it happens
 sudo mailroom-proxy log --user <name> --since 2h
 sudo mailroom-proxy log --address <address> --stream attempts
-journalctl -u mailroom-proxy                 # sign-ins, account changes and actions, where the service user cannot rewrite them
+journalctl -u mailroom-proxy                 # the daemon's copy of sign-ins (failed ones too), sessions, locks, device links and actions, where the service user cannot rewrite it
+journalctl -t sudo                           # who ran which `mailroom-proxy` command: the journal's only trace of an account change
 ```
 
-The logs are JSON lines in `/var/lib/mailroom-proxy/log`, in four streams (`security`, `actions`, `attempts`, `requests`), 90 days and 272 MB at most. Caddy writes no access log for the site (`journalctl -u caddy` has its errors); SSH logins to the box are in `journalctl -u sshd`. Admins see the same on the gateway's page, `https://mailroom.thecompany.inc/_proxy/`.
+The logs are JSON lines in `/var/lib/mailroom-proxy/log`, in four streams (`security`, `actions`, `attempts`, `requests`), 90 days and 272 MB at most. Account changes and a new upstream token are made by the CLI, which writes its record (`account.*`, `upstream.token`, with who ran the command) into the security log file alone: they are in `mailroom-proxy log`, not in `journalctl -u mailroom-proxy`. Caddy writes no access log for the site (`journalctl -u caddy` has its errors); SSH logins to the box are in `journalctl -u sshd`. Admins see the same on the gateway's page, `https://mailroom.thecompany.inc/_proxy/`.
 
-Where the accounts and the token are kept, and how each is rotated: [[Secrets & Security|Secrets-and-Security]].
+Where the accounts and the token are kept, how each is rotated, and what to do when the box itself may be taken over: [[Secrets & Security|Secrets-and-Security]].
 
 ---
 
