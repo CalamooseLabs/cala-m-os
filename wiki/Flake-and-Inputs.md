@@ -20,12 +20,16 @@
 | `home-manager` | `github:nix-community/home-manager` | Per-user home configuration |
 | `agenix` | `github:ryantm/agenix` | Age-based secret management (Yubikey-backed) |
 | `arion` | `github:hercules-ci/arion` | Docker-Compose-style declarative containers |
-| `antlers` | `github:CalamooseLabs/antlers` | In-house flake (repo root, default branch): the Nix-enabled `zed-editor` and `flash-iso` for the dev shell, the antlers NixOS/home-manager modules, and the `flakes/<name>/package.nix` files the installer image builds (`install-cala-m-os`, `cala-installer`, `proton-secrets`) relative to it |
+| `antlers` | `github:CalamooseLabs/antlers` | In-house flake (repo root, default branch): the Nix-enabled `zed-editor` and `flash-iso` for the dev shell, the antlers NixOS/home-manager modules, and the `flakes/<name>/package.nix` files the installer image builds (`install-cala-m-os`, `cala-installer`, `proton-secrets`) relative to it. It also carries the **mailroom plugin list** (its `mailroomPlugins` output and one `mailroom-plugin-<id>` package per entry): `modules/mailroom` reads the locked list at evaluation to check `plugin-defaults.nix` against it, while the dashboard on `broadcast` installs plugins from `github:CalamooseLabs/antlers` itself. `inputs.multichat.follows = "multichat"` and `inputs.chat-cards.follows = "chatcards"` (below) |
 | `openreturn` | `github:CalamooseLabs/OpenReturn` | In-house app/service (consumed by the `openreturn` module) |
 | `quorumcall` | `github:CalamooseLabs/QuorumCall` | In-house app/service (consumed by the `quorumcall` module) |
-| `mailroom` | `github:CalamooseLabs/mailroom` | In-house stream relay with its own OBS (`services.mailroom`; consumed by the `mailroom` module on `broadcast`). **Private** repo: the host enables `modules/nix-github-token`. Follows `nixpkgs`, so mailroomd is built on the same pin as the NVIDIA driver and OBS it runs next to; MediaMTX, the one package the main pin is too old for, comes from `nixpkgs-beta` (`calamoose.beta.packages` in the module) |
+| `multichat` | `github:The-Company-Inc-Nerds/multichat` | The combined Twitch + YouTube chat server (`services.multichat`; consumed by the `multichat` module on `broadcast`). Also what antlers' multichat plugin is built from when this flake builds it |
+| `chatcards` | `github:The-Company-Inc-Nerds/chat-cards` | The pack-opening card overlay (`services.chat-cards`; consumed by the `chatcards` module on `broadcast`). Also what antlers' chat-cards plugin is built from when this flake builds it |
+| `mailroom` | `github:CalamooseLabs/mailroom` | In-house stream relay with its own OBS (`services.mailroom`; consumed by the `mailroom` module on `broadcast`) and the sign-in gateway in front of its dashboard (`nixosModules.proxy` → `services.mailroom-proxy`; consumed by the `mailroom-proxy` module on `broadcast-proxy`). **Private** repo: `broadcast` enables `modules/nix-github-token`; `broadcast-proxy` holds no token and is evaluated and built on devbox as root. Follows `nixpkgs`, so mailroomd is built on the same pin as the NVIDIA driver and OBS it runs next to; MediaMTX, the one package the main pin is too old for, comes from `nixpkgs-beta` (`calamoose.beta.packages` in the module) |
 
 Most inputs `follows = nixpkgs` to avoid duplicate nixpkgs evaluations. `antlers` is pinned at the repository root: `iso/tools.nix` reads `inputs.antlers + "/flakes/scripts/package.nix"` and `iso/installer.nix` reads `…/flakes/proton-secrets/package.nix`, which only resolves because the input is the whole repo.
+
+`antlers` has two flake inputs of its own, the apps behind two of its mailroom plugins: `multichat` and `chat-cards`. This flake has both already, so antlers follows them (`inputs.antlers.inputs.multichat.follows = "multichat"`, `inputs.antlers.inputs.chat-cards.follows = "chatcards"`): one multichat and one chat-cards in `flake.lock` instead of two of each. The two lines only shape what antlers' packages are built from when **this** flake builds them. A plugin that mailroom installs on `broadcast` is built from `github:CalamooseLabs/antlers` and antlers' own lock, and the version the dashboard shows for it comes from that lock too.
 
 ---
 
@@ -64,7 +68,7 @@ Everything else (home-manager, disko, stylix, the machine/user/module tree) is p
 ```mermaid
 flowchart LR
   flake["flake.nix outputs"]
-  flake --> nc["nixosConfigurations<br/>13 hosts + iso + installer-kexec{,-vm}{,-aarch64}"]
+  flake --> nc["nixosConfigurations<br/>14 hosts + iso + installer-kexec{,-vm}{,-aarch64}"]
   flake --> chk["checks.x86_64-linux → one eval check per nixosConfiguration"]
   flake --> fmt["formatter → alejandra"]
   flake --> pkg["packages.default → installer ISO image"]
@@ -72,7 +76,7 @@ flowchart LR
   flake --> dev["devShells.default → shell.nix"]
 ```
 
-- **`nixosConfigurations`** — `lanstation`, `devbox`, `ephemeral`, `homelab`, `simple`, `battlestation`, `broadcast`, `openreturn`, `livedata`, `ai`, `tci-cloud`, `tci-private`, `cala-web`, plus `iso`. `installer-kexec` is the same installer as a RAM-only kexec image (`iso/kexec.nix`), used by `cala-reinstall`; `installer-kexec-vm` drops linux-firmware (`iso/kexec-vm.nix`) for VMs, and `installer-kexec-aarch64` / `installer-kexec-vm-aarch64` are the same two for aarch64 hosts. The `iso` and the kexec images are built directly (not via `mkSystem`) and get only `inputs` in `specialArgs`. See [[Hosts|Hosts]].
+- **`nixosConfigurations`** — `lanstation`, `devbox`, `ephemeral`, `homelab`, `simple`, `battlestation`, `broadcast`, `openreturn`, `livedata`, `ai`, `tci-cloud`, `tci-private`, `cala-web`, `broadcast-proxy`, plus `iso`. `installer-kexec` is the same installer as a RAM-only kexec image (`iso/kexec.nix`), used by `cala-reinstall`; `installer-kexec-vm` drops linux-firmware (`iso/kexec-vm.nix`) for VMs, and `installer-kexec-aarch64` / `installer-kexec-vm-aarch64` are the same two for aarch64 hosts. The `iso` and the kexec images are built directly (not via `mkSystem`) and get only `inputs` in `specialArgs`. See [[Hosts|Hosts]].
 - **`formatter`** → `alejandra` (so `nix fmt` ≡ `alejandra .`).
 - **`packages.x86_64-linux.default`** → `nixosConfigurations.iso.config.system.build.isoImage`, so `nix build` builds the ISO.
 - **`packages.<system>.installer-kexec`** / **`installer-kexec-vm`** (for `x86_64-linux` and `aarch64-linux`) → the kexec image (`bzImage`, `initrd`, `cmdline`) that `cala-reinstall` boots; `<flake>#installer-kexec` resolves to the running host's own architecture. See [[ISO & Installer|ISO-Installer]].

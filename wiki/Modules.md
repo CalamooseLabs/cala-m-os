@@ -1,6 +1,6 @@
 # Modules
 
-Modules are the lightweight building blocks: a program plus its settings, or a shell script. There are ~89 of them under `modules/`. Users opt into modules by name; the core wires them in.
+Modules are the lightweight building blocks: a program plus its settings, or a shell script. There are ~124 of them under `modules/`. Users opt into modules by name; the core wires them in.
 
 ---
 
@@ -63,7 +63,7 @@ Each `name` resolves to `modules/<name>/{configuration,home}.nix`. No paths, no 
 `fingerprint-scanner`, `flipperzero`, `solaar`, `streamdeck`, `bitfocus-companion`, `scanner`, `rpi-imager`, `teleprompter` (+DisplayLink), `ios`, `easyeffects`
 
 ### Networking / VPN / remote
-`tailscale`, `proton-vpn`, `vpn`, `wifi`, `bridge-internet` (dnsmasq + nftables NAT bridge), `lanserver`, `remote-desktop`, `ssh`, `openssh`
+`tailscale`, `proton-vpn`, `vpn`, `wifi`, `bridge-internet` (dnsmasq + nftables NAT bridge), `lanserver`, `remote-desktop`, `ssh`, `openssh`, `mailroom-tunnel` (`calamoose.mailroomTunnel`: the WireGuard link `wg-mailroom` between the broadcast proxy and `broadcast`, one module for both ends, with the firewall fence that lets only tcp 8740 cross it; see [[Networking|Networking]])
 
 ### Security / secrets / identity
 `agenix`, `agenix-boot` (currently a no-op), `gpg`, `yubikey`, `proton-pass`, `user-switching`
@@ -86,7 +86,7 @@ Each `name` resolves to `modules/<name>/{configuration,home}.nix`. No paths, no 
 `virt-manager`
 
 ### First-party flake-input wrappers
-`openreturn` (`services.openreturn`), `quorumcall` (`services.quorumcall`), `openswitcher`, `lanserver`, `multichat` (`services.multichat`: the Twitch + YouTube chat viewer, alerts and giveaway), `chatcards` (`services.chat-cards`: the pack-opening scanner and overlay), `cobblemon-overlay` (`services.cobblemon-overlay`, from antlers), `mailroom` (`services.mailroom`: the stream relay with its own OBS — the dashboard on the LAN, ingest passwords and dashboard token generated on the box, the sibling services' pages as OBS overlays, multichat's go-live webhook, and the `mailroom-ctl` operator command; private input)
+`openreturn` (`services.openreturn`), `quorumcall` (`services.quorumcall`), `openswitcher`, `lanserver`, `multichat` (`services.multichat`: the Twitch + YouTube chat viewer, alerts and giveaway), `chatcards` (`services.chat-cards`: the pack-opening scanner and overlay), `cobblemon-overlay` (`services.cobblemon-overlay`, from antlers), `mailroom` (`services.mailroom`: the stream relay with its own OBS — the dashboard on the LAN, ingest passwords and dashboard token generated on the box, the sibling services' pages as OBS overlays, multichat's go-live webhook, and the `mailroom-ctl` operator command; private input. `calamoose.mailroom.proxy.enable` lets mailroomd answer the broadcast proxy, `calamoose.mailroom.plugins.enable` turns on mailroom's plugins with this host's defaults (`plugin-defaults.nix`) and firewall ports, and `calamoose.mailroom.plugins.replaceStatic` moves multichat, chat-cards or cobblemon-overlay from its static service to its plugin), `mailroom-proxy` (`services.mailroom-proxy`, from the same private input: the public sign-in gateway in front of that dashboard, with Caddy before it; enrolled by `broadcast-proxy` together with `mailroom-tunnel`)
 
 ---
 
