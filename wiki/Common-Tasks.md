@@ -144,7 +144,7 @@ sudo --preserve-env=SSH_AUTH_SOCK nixos-rebuild switch --flake .#broadcast-proxy
   --target-host hub@<ipv4> --sudo
 ```
 
-Never `--build-host`: that makes the box build. A switch signs nobody out. The first install (nixos-anywhere from Hetzner's Rescue system, with `--build-on local`), the bring-up of the tunnel, the credential and the first account, and a reinstall are in the header of `hosts/broadcast-proxy/configuration.nix`.
+Never `--build-host`: that makes the box build. A switch, a restart of the daemon and a reboot sign nobody out, as long as the gateway can write its files. When `sudo mailroom-proxy status` shows a `PROBLEM` line with "cannot be written" (a full disk), make room first (`df -h /var/lib/mailroom-proxy`) and do **not** restart or reboot: a restart reads the files as they were when the disk filled, so people who signed in since are signed out, locks set since are gone and sessions revoked since are valid again (mailroom's `docs/PROXY.md`, "When the disk is full" and "Troubleshooting"). The first install (nixos-anywhere from Hetzner's Rescue system, with `--build-on local`), the bring-up of the tunnel, the credential and the first account, and a reinstall are in the header of `hosts/broadcast-proxy/configuration.nix`.
 
 ---
 
@@ -200,6 +200,8 @@ A mailroom plugin is a small server beside mailroom that is installed, configure
 
 ### Install a plugin
 
+Before the first deploy with plugins, the antlers change that added the list must be merged into antlers' default branch: the box reads the list from there, not from this flake's lock, and until then "Fetch list" fails with "does not provide attribute 'mailroomPlugins'". The deploy that turns plugins on restarts MediaMTX and the other units that run as mailroom's user once, so every ingest reconnects: do it off air.
+
 1. Off air. On the dashboard: **Plugins**, "Fetch list" ("Refresh list" from then on; the list never refreshes by itself).
 2. **Install** on the plugin's card. Type its secrets in the dialog and leave "More secrets" and "Advanced" as they are: mailroomd fills in this host's settings, port and LAN switch from `modules/mailroom/plugin-defaults.nix`.
 3. The plugin is built on the box (nix, from GitHub and cache.nixos.org): minutes, 30 at most, and it needs the Internet.
@@ -235,7 +237,7 @@ One service at a time, off air, in this order: `cobblemon-overlay`, `chat-cards`
    At a second attempt (the move was taken back and is made again), "adopted before (…): nothing to do" means the plugin holds the copy of the first attempt and the static service has written nothing since. When the static service did run again, the unit decides what the plugin starts from: a copy the plugin never wrote to is set aside as `<id>.before-adopt-<time>` and the data is copied as it is now; when the plugin wrote to its copy as well, the unit **fails** ("BOTH sides have changed since"), copies nothing, and the plugin does not start until one of the two commands in that log line has been run (keep the plugin's state, or take the service's).
 3. **Start** on the plugin's card, then `sudo mailroom-ctl status` ("overlays 7 of 7 pages answer"). A plugin whose adoption has not ended well does not start: its card reads "Starting…", after three tries "Crashing", and the card's log has the line "not started: this plugin replaced the static service <id> …" with the command for the adoption unit's log, where the reason is. It tries again by itself every few seconds and starts at the first try after the cause is gone (after the `touch` that keeps the plugin's state, for example); **Stop** on the card ends the tries. The seven overlays in OBS are the same before and after: they stay configured in `modules/mailroom`, and the plugin's own show on the dashboard as "shadowed by the host configuration".
 
-The per-service checks, the way back (stop the plugin **first**, then take the id out and switch) and the clean-up that follows later are in the host's header.
+The per-service checks, the way back (stop the plugin **first**, then take the id out and switch) and the clean-up that follows later are in the host's header. mailroom's `docs/PLUGINS.md` is the full reference for the Plugins page; its "Troubleshooting" table goes from what the dashboard or a log says to the cause.
 
 While a moved service's old data directory is still there (`/var/lib/private/multichat`, `/var/lib/private/chat-cards`, `/var/lib/cobblemon-overlay`), it stays a source: a plugin directory without the marker file is given that data again. Remove with "Also delete its data" followed by a new install therefore brings back the service's data of the day of the move, and a restore of the plugin's directory without `.adopted-from-static` is set aside for it. Once a move is verified and the way back is no longer wanted, rename the old directory away, which ends adoption for that service:
 
@@ -254,6 +256,8 @@ sudo mv /var/lib/private/multichat /var/lib/private/multichat.moved-<date>    # 
 | Secret path is null | `calamoose.enableSecrets = false` on that host, or the secret isn't registered in a bundle `default.nix` |
 | Evaluating `.#broadcast` or `.#broadcast-proxy` cannot fetch the `mailroom` input | Not run as root on a host that holds the GitHub token (`modules/nix-github-token`): the input is private. `broadcast-proxy` is evaluated on devbox only |
 | `https://mailroom.thecompany.inc/` shows "The broadcast box does not answer" | The tunnel is down or `broadcast` is off; `sudo mailroom-proxy status` and `sudo wg show wg-mailroom` on the proxy say which end. The LAN dashboard and a running show carry on |
+| "Fetch list" on `broadcast` fails with "does not provide attribute 'mailroomPlugins'" | antlers' default branch does not have the list yet: merge the antlers change first (or pin `services.mailroom.plugins.catalog`, header of `hosts/broadcast/configuration.nix`, "The list") |
+| `sudo mailroom-proxy status` on `broadcast-proxy` shows "cannot be written" | The disk is full: make room, do not restart or reboot (above, and mailroom's `docs/PROXY.md`, "When the disk is full") |
 | A plugin on `broadcast` installs but will not start | Its static service still holds the port: the id is not in `calamoose.mailroom.plugins.replaceStatic` yet (above) |
 | `non-vm.nix` applied to a VM | `machine_type` typed lowercase `"vm"` — use `"VM"` exactly (the guard is case-sensitive) |
 | Persona indicator missing in waybar | Host is single-user, so `userSwitching.enable` is false (expected) |

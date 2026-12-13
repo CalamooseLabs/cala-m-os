@@ -106,6 +106,13 @@
 # shows "OBS update pending" and mailroom restarts OBS itself once nothing is
 # on the air. Rebuild off air all the same: a switch that brings a new
 # MediaMTX package does restart MediaMTX, and every feed has to reconnect.
+# So does the FIRST switch with calamoose.mailroom.plugins.enable (the deploy
+# that brings plugins to this box, and the one that would take them away
+# again): it adds a line to every unit that runs as mailroom's user, which
+# hides the plugins' settings and secrets from them, so MediaMTX, the auth
+# hook, the Twitch relay and the GPU quick check are restarted once, and the
+# phone's and battlestation's ingests drop and reconnect. Later switches do
+# not do that. mailroom's docs/PLUGINS.md, "Turning plugins on".
 #
 # NOT `switch` when the NVIDIA driver or the kernel changes — which is what a
 # bump of the main `nixpkgs` pin does on this machine:
@@ -127,7 +134,18 @@
 #   The list   The flake output mailroomPlugins of github:CalamooseLabs/antlers:
 #              Multichat, Chat Cards and Cobblemon Overlay. "Fetch list" on the
 #              dashboard reads it ("Refresh list" from then on); it never
-#              refreshes by itself.
+#              refreshes by itself. It is read from antlers' DEFAULT branch
+#              as it is at that moment, not from the antlers this flake has
+#              locked (services.mailroom.plugins.catalog is not set). So the
+#              antlers change that added the list (its pull request 5) must
+#              be merged there BEFORE this host is deployed with plugins:
+#              until then "Fetch list" ends with "The last refresh failed:
+#              error: flake ... does not provide attribute
+#              'mailroomPlugins'" and nothing can be installed. That is the
+#              order, not a fault of antlers; the stopgap is
+#              services.mailroom.plugins.catalog =
+#              "github:CalamooseLabs/antlers/<revision>" in modules/mailroom,
+#              taken out again once the default branch has the list.
 #   A build    A plugin is BUILT ON THIS BOX when it is installed or updated:
 #              nix fetches from GitHub and cache.nixos.org and builds what the
 #              cache does not have. That takes minutes (the limit is 30) and
@@ -166,6 +184,9 @@
 #              account that is an ADMIN there.
 #   Ports      A plugin cannot open a port in the firewall. modules/mailroom
 #              opens the three that these plugins use ("Firewall" below).
+#   Trouble    mailroom's docs/PLUGINS.md is the full reference; its
+#              "Troubleshooting" table goes from what the dashboard or a log
+#              says to the cause.
 #
 # ── Moving multichat, chat-cards and cobblemon-overlay to plugins ───────────
 # Each of the three can run as a plugin instead of as a static service of

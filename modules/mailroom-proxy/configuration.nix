@@ -64,7 +64,9 @@
 #   users.json        the accounts: name, password hash (scrypt), admin or
 #                     not, the authenticator secret where there is one
 #   sessions.json     who is signed in (hashes of the session tokens): a
-#                     restart of the daemon or of the box signs nobody out
+#                     restart of the daemon or of the box signs nobody out,
+#                     as long as the daemon can write here (with a full
+#                     disk it cannot: hosts/broadcast-proxy, "Day to day")
 #   guard.json        the locks and failure counts
 #   secret.key        signs the "known browser" cookies and the forms
 #   upstream-token    what the gateway presents to mailroomd: a copy of

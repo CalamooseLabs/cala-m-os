@@ -62,8 +62,8 @@
 #   Updates:
 #     sudo --preserve-env=SSH_AUTH_SOCK nixos-rebuild switch --flake .#broadcast-proxy \
 #       --target-host hub@<ipv4> --sudo
-#   Never --build-host: that makes the box build. A switch signs nobody out
-#   ("Day to day" below).
+#   Never --build-host: that makes the box build. A switch signs nobody out,
+#   unless the disk is full ("Day to day" below).
 #
 # ── First install ───────────────────────────────────────────────────────────
 #   1. In the Hetzner Cloud Console create the server: x86, CPX02 (the
@@ -240,7 +240,18 @@
 # to this box are in `journalctl -u sshd`.
 #
 # A rebuild, a restart of the daemon and a reboot sign nobody out: the
-# sessions are on disk. While the daemon restarts, a request waits up to 5 s
+# sessions are on disk. That holds only while the daemon can write its files.
+# When `sudo mailroom-proxy status` shows a PROBLEM line with "cannot be
+# written" (a full disk), it goes on from memory, and a restart or a reboot
+# reads the files as they were when the disk filled: people who signed in
+# since are signed out, locks set since are gone, and sessions revoked since
+# are valid again. Then make room first (`df -h /var/lib/mailroom-proxy`,
+# `du -sh /var/lib/mailroom-proxy/log`; the journal and the Nix store are the
+# usual large users of 20 GB) and do NOT restart or reboot; the daemon writes
+# again by itself within seconds. If it was restarted all the same, check
+# `sudo mailroom-proxy sessions` and revoke again what had been ended.
+# mailroom's docs/PROXY.md, "When the disk is full" and "Troubleshooting".
+# While the daemon restarts, a request waits up to 5 s
 # in Caddy and then gets "The sign-in gateway is restarting"; what was open
 # as a stream (the OBS desktop, a download) is cut and opened again by hand.
 # A rebuild that changes Caddy's configuration or package restarts Caddy
