@@ -191,6 +191,10 @@
 #      Then open https://mailroom.thecompany.inc/ and sign in.
 #   5. What to check:
 #        - The sign-in page has a valid certificate, and http:// redirects.
+#          Under any other name, or by its bare address, there is no
+#          page and no redirect: the connection is closed, or the TLS
+#          handshake fails (modules/mailroom-proxy, "Other names on this
+#          address").
 #        - After signing in, the dashboard is the one on the LAN, with the
 #          account's name in its top bar (it links to the gateway's page,
 #          https://mailroom.thecompany.inc/_proxy/).

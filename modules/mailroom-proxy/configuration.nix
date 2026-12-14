@@ -15,7 +15,9 @@
 # ── What runs here ──────────────────────────────────────────────────────────
 #   caddy.service             ends https for broadcastProxy.domain (the
 #                             certificate is Let's Encrypt's, got and renewed
-#                             by Caddy itself) and redirects http. HTTP/1.1
+#                             by Caddy itself) and redirects http for that
+#                             name. A request under any other name gets no
+#                             answer (below, "Other names"). HTTP/1.1
 #                             and HTTP/2 only: the mailroom module turns
 #                             HTTP/3 off for Caddy as a whole, so 443/udp
 #                             stays closed. The same module turns Caddy's
@@ -216,6 +218,59 @@ in {
       # it would also open 443/udp, for an HTTP/3 this Caddy does not speak.
       # The e-mail is the Let's Encrypt account's, where expiry notices go.
       services.caddy.email = cala-m-os.globals.defaultEmail;
+
+      # ---- Other names on this address ---------------------------------------
+      # The gateway's site is the only one this Caddy serves, and Caddy
+      # answers only for that name what the daemon answers. Left at that, a
+      # request that arrives under another name still gets an answer, Caddy's
+      # own (measured with Caddy 2.11.7 on this host's Caddyfile; mailroom's
+      # docs/PROXY.md, "Other names on the same address"):
+      #   - 443, the gateway's server name in the TLS handshake and another
+      #     Host header: an empty 200 with `Server: Caddy`;
+      #   - 80, whatever the name: a 308 to https:// and the name the request
+      #     gave, with `Server: Caddy`.
+      # Neither reaches the daemon or the dashboard. They are closed all the
+      # same: every scanner of the address is told what listens here, and a
+      # request with a made-up Host gets a 200 where nothing is served. The
+      # mailroom module leaves this to the host, because a site for every
+      # other name can clash with a site of another module on the same
+      # Caddy. This Caddy has no other site, so the three sites of that guide
+      # are declared here. logFormat = null on each: nixpkgs writes an access
+      # log per site otherwise, and this box keeps none (the header, "The
+      # path of a request").
+      # Not changed by them: a server name Caddy has no certificate for
+      # still fails in the TLS handshake, before any site; and Let's
+      # Encrypt's HTTP challenge on port 80 is answered by Caddy before any
+      # site as well (a test ACME server issued the certificate with these
+      # three in place).
+      services.caddy.virtualHosts = {
+        # 443, a Host that is not the gateway's: the connection is closed
+        # and nothing is answered (an HTTP/2 stream is reset). A site
+        # address without a name is Caddy's site for every name that has
+        # no site of its own.
+        "https://" = {
+          logFormat = null;
+          extraConfig = "abort";
+        };
+        # 80, a name that is not the gateway's: the same, where Caddy
+        # redirected to https:// and whatever name was asked for.
+        "http://" = {
+          logFormat = null;
+          extraConfig = "abort";
+        };
+        # 80, the gateway's name: the redirect to https. Caddy makes one
+        # for the name by itself, with the site above in place as well (a
+        # 308 with `Server: Caddy`; measured). This site takes its place
+        # so that the redirect carries no Server header, as the gateway's
+        # own answers carry none; it is a 301.
+        "http://${config.services.mailroom-proxy.domain}" = {
+          logFormat = null;
+          extraConfig = ''
+            header -Server
+            redir https://{host}{uri} permanent
+          '';
+        };
+      };
 
       # Caddy's admin API is off. That is the mailroom module's setting and
       # not this file's: with services.mailroom-proxy.caddy.enable (its

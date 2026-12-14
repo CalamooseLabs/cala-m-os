@@ -168,6 +168,8 @@ flowchart LR
 
 `443/udp` stays closed: the mailroom module turns HTTP/3 off for Caddy as a whole (the `protocols h1 h2` line of its global `servers` block), and the module does not set `services.caddy.openFirewall`, which would open it.
 
+On the two Caddy ports the box answers for `mailroom.thecompany.inc` and for no other name. `modules/mailroom-proxy` declares three more sites for that (`services.caddy.virtualHosts`, from mailroom's `docs/PROXY.md`, "Other names on the same address"): a request on `443` with another `Host` and a request on `80` for another name, or for the bare address, are closed without an answer, and `80` redirects the one name to https without Caddy's `Server` header. Let's Encrypt's HTTP challenge on `80` is answered by Caddy before any site and is not affected.
+
 **How a request travels.**
 
 1. Caddy ends https for the one name (the certificate is Let's Encrypt's, got and renewed by Caddy) and hands each request to the daemon over `/run/mailroom-proxy/http.sock`. The socket is `0660` with the group `mailroom-proxy`, and Caddy's user is in that group: no other user on the box, and nothing on the network, can talk to the daemon. Caddy writes no access log for the site.
