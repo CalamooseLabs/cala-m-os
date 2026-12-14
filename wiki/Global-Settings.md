@@ -87,7 +87,7 @@ Unlike the two LANs these ARE assigned from here: `modules/mailroom-tunnel` puts
 
 | Key | Value | Used for |
 |-----|-------|----------|
-| `broadcastProxy.domain` | `"mailroom.thecompany.inc"` | The public name of the dashboard (an A record must point at the proxy). On the proxy it is `services.mailroom-proxy.domain` (`modules/mailroom-proxy`): Caddy's virtual host and certificate, and the only Host the gateway answers for. On broadcast it is added to `services.mailroom.api.allowedHosts` and printed by `mailroom-ctl connect` |
+| `broadcastProxy.domain` | `"stream.thecompany.inc"` | The public name of the dashboard (an A record must point at the proxy). On the proxy it is `services.mailroom-proxy.domain` (`modules/mailroom-proxy`): Caddy's virtual host and certificate, and the only Host the gateway answers for. On broadcast it is added to `services.mailroom.api.allowedHosts` and printed by `mailroom-ctl connect` |
 | `broadcastProxy.port` | `51820` | WireGuard, udp, on the proxy: its `listenPort`, opened in its firewall, and the port broadcast dials |
 | `broadcastProxy.endpoint` | `null` until known | The proxy's public IPv4 (the address alone), what broadcast dials. Asserted to be set once `publicKeys.proxy` is. The same address is `calamoose.hetznerCloud.ipv4Address` in `hosts/broadcast-proxy/configuration.nix`, set there by hand |
 | `broadcastProxy.publicKeys.proxy` | `null` until known | The proxy's WireGuard public key: broadcast's peer |

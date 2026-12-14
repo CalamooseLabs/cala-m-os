@@ -14,7 +14,7 @@
 #                                #
 ##################################
 #
-# What this box is: https://mailroom.thecompany.inc/ (the name is settings.nix,
+# What this box is: https://stream.thecompany.inc/ (the name is settings.nix,
 # broadcastProxy.domain). A small public server that ends https (Caddy), signs
 # people in with an account of their own (mailroom-proxy: a password, and a
 # code from an authenticator app where the account has one), and passes what
@@ -80,10 +80,10 @@
 #      image, NO Volumes attached. CPX boots UEFI, which the disk layout needs
 #      (machines/workstations/HETZNER-CPX; the CX line is legacy BIOS: do not
 #      use it). Note the server's IPv4.
-#   2. DNS, BEFORE the first start: an A record for mailroom.thecompany.inc
+#   2. DNS, BEFORE the first start: an A record for stream.thecompany.inc
 #      to that IPv4, DNS-only (grey cloud on Cloudflare: proxied breaks the
 #      ACME challenge, and would put a third party in front of the sign-in).
-#      Check it: `dig +short mailroom.thecompany.inc @1.1.1.1`. Caddy asks
+#      Check it: `dig +short stream.thecompany.inc @1.1.1.1`. Caddy asks
 #      Let's Encrypt for the certificate when it first starts; without the
 #      record that fails and is retried with a growing delay (step 6). No
 #      AAAA record: the box has no IPv6 until step 7.
@@ -124,7 +124,7 @@
 #      line above.
 #   6. The server reboots into this configuration, on DHCP. Check
 #      `ssh hub@<ipv4>`, then power off, rescale back down to CPX02 (CPU and
-#      RAM only) and power on. https://mailroom.thecompany.inc/ now shows the
+#      RAM only) and power on. https://stream.thecompany.inc/ now shows the
 #      sign-in page with a valid certificate (nobody can sign in yet: there
 #      is no account). If the A record was added after the box came up, run
 #      `sudo systemctl restart caddy`: that skips what is left of the ACME
@@ -193,7 +193,7 @@
 #      good once and for 10 minutes: opened in the person's browser it makes
 #      that browser a known one, which is what gets them in while somebody
 #      else is guessing at their name.
-#      Then open https://mailroom.thecompany.inc/ and sign in.
+#      Then open https://stream.thecompany.inc/ and sign in.
 #   5. What to check:
 #        - The sign-in page has a valid certificate, and http:// redirects.
 #          Under any other name, or by its bare address, there is no
@@ -202,7 +202,7 @@
 #          address").
 #        - After signing in, the dashboard is the one on the LAN, with the
 #          account's name in its top bar (it links to the gateway's page,
-#          https://mailroom.thecompany.inc/_proxy/).
+#          https://stream.thecompany.inc/_proxy/).
 #        - That page's Activity (admins) shows the sign-in, and the first
 #          thing changed on the dashboard within about a minute. The same
 #          from here: `sudo mailroom-proxy log`. broadcast's own activity log

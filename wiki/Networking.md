@@ -148,7 +148,7 @@ What the fence does not cover: the iptables jumps are first when they are added,
 
 ## The broadcast proxy
 
-`broadcast-proxy` is the public address of `broadcast`'s dashboard: `https://mailroom.thecompany.inc/` (`broadcastProxy.domain`). `modules/mailroom-proxy` wires three units on it: Caddy, the sign-in gateway `mailroom-proxyd` (`services.mailroom-proxy`, from the private `mailroom` flake input) and the proxy end of the tunnel above.
+`broadcast-proxy` is the public address of `broadcast`'s dashboard: `https://stream.thecompany.inc/` (`broadcastProxy.domain`). `modules/mailroom-proxy` wires three units on it: Caddy, the sign-in gateway `mailroom-proxyd` (`services.mailroom-proxy`, from the private `mailroom` flake input) and the proxy end of the tunnel above.
 
 ```mermaid
 flowchart LR
@@ -172,7 +172,7 @@ flowchart LR
 
 It does not stop a flood from many addresses (each has its 64; a hundred of them fill the box as before), one IPv6 network that is larger than a `/64` (64 connections for every `/64` in it), or somebody who sends packets under an operator's address to use up that address's 64 (a handshake that is never finished holds its place for about a minute). Connections that were open when the firewall started or reloaded are not counted. To look, on the proxy: `sudo iptables -vnL nixos-fw 1` (and `ip6tables`) shows the rule and the SYNs it has refused since the firewall last started or reloaded. A build-time check in the module (`mailroom-proxy-connection-cap`) fails when the firewall script this configuration builds lacks the rule, or when iptables does not take its words; the module refuses a configuration whose firewall is not the iptables one.
 
-On the two Caddy ports the box answers for `mailroom.thecompany.inc` and for no other name. `modules/mailroom-proxy` declares three more sites for that (`services.caddy.virtualHosts`, from mailroom's `docs/PROXY.md`, "Other names on the same address"): a request on `443` with another `Host` and a request on `80` for another name, or for the bare address, are closed without an answer, and `80` redirects the one name to https without Caddy's `Server` header. Let's Encrypt's HTTP challenge on `80` is answered by Caddy before any site and is not affected.
+On the two Caddy ports the box answers for `stream.thecompany.inc` and for no other name. `modules/mailroom-proxy` declares three more sites for that (`services.caddy.virtualHosts`, from mailroom's `docs/PROXY.md`, "Other names on the same address"): a request on `443` with another `Host` and a request on `80` for another name, or for the bare address, are closed without an answer, and `80` redirects the one name to https without Caddy's `Server` header. Let's Encrypt's HTTP challenge on `80` is answered by Caddy before any site and is not affected.
 
 **How a request travels.**
 

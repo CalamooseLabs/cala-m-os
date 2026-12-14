@@ -61,7 +61,7 @@
   # (modules/mailroom-tunnel; its addresses are ip.tunnel above).
   broadcastProxy = {
     # The public name; an A record must point at the server.
-    domain = "mailroom.thecompany.inc";
+    domain = "stream.thecompany.inc";
     # WireGuard, udp, on the proxy (the end that listens; broadcast dials it).
     port = 51820;
     # Filled in after each box's first boot (`sudo mailroom-tunnel-key` prints it), then

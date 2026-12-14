@@ -24,7 +24,7 @@
 #                            password and the dashboard token
 # and, the dashboard alone, from anywhere, by people with an account on the
 # broadcast proxy ("From outside the LAN" below):
-#   https://mailroom.thecompany.inc/
+#   https://stream.thecompany.inc/
 # The local console is the fallback for when the network is not there: a
 # visible boot menu, a verbose boot and a login prompt on tty1 (see "Headless"
 # and "Boot visibility" below).
@@ -51,9 +51,9 @@
 #   off): somebody presses Go live again.
 #
 # ── From outside the LAN ────────────────────────────────────────────────────
-#   https://mailroom.thecompany.inc/   the same dashboard, for the people who
-#                                      are not in the studio (the name is
-#                                      settings.nix, broadcastProxy.domain)
+#   https://stream.thecompany.inc/   the same dashboard, for the people who
+#                                    are not in the studio (the name is
+#                                    settings.nix, broadcastProxy.domain)
 # That name is the broadcast proxy (hosts/broadcast-proxy; its header is the
 # runbook: the install, the bring-up in order, the accounts, the logs): a
 # small public server that ends https, signs people in with an account of
