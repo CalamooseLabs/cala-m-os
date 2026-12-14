@@ -29,12 +29,30 @@
     else if secretsBackend == "proton-pass"
     then "/run/proton-secrets"
     else "/run/agenix";
+  # Guests that declare `secrets` get a directory of their own holding only those
+  # files (same stable-copy rules), instead of every secret the host decrypts.
+  scopedDir = "${hostSecretsDir}.d";
+  scopedVms = lib.filterAttrs (_: vm: vm.secrets != null && vm.secrets != []) cfg.vms;
   syncScript = pkgs.writeShellScript "vm-hostsecrets-sync" ''
     install -d -m 0751 ${hostSecretsDir}
     if [ -d /run/agenix/ ]; then
       ${pkgs.rsync}/bin/rsync -a --delete /run/agenix/ ${hostSecretsDir}/
     fi
+    ${lib.concatStrings (lib.mapAttrsToList (name: vm: ''
+        install -d -m 0751 ${scopedDir} ${scopedDir}/${name}
+        if [ -d /run/agenix/ ]; then
+          ${pkgs.rsync}/bin/rsync -a --delete ${lib.concatMapStringsSep " " (f: lib.escapeShellArg "--include=/${f}") vm.secrets} --exclude='*' /run/agenix/ ${scopedDir}/${name}/
+        fi
+      '')
+      scopedVms)}
   '';
+
+  # What a guest's /run/hostsecrets is backed by, and whether it gets one at all.
+  guestSecretsShared = vm: config.calamoose._secretsEnabled && vm.secrets != [];
+  guestSecretsSource = name: vm:
+    if useStableCopy && vm.secrets != null
+    then "${scopedDir}/${name}"
+    else hostSecretsSource;
 
   getDeviceFiles = device: filename: import (cfg.devicePath + "/${device}/${filename}");
 
@@ -109,6 +127,19 @@
         type = lib.types.nullOr lib.types.str;
         default = null;
         description = "Host interface this guest's macvtap bridge attaches to; falls back to services.cala-vm-manager.networkInterface when null.";
+      };
+
+      secrets = lib.mkOption {
+        type = lib.types.nullOr (lib.types.listOf lib.types.str);
+        default = null;
+        example = ["proton-vpn.conf" "qbit-password"];
+        description = ''
+          Host secrets (by name, as they appear in /run/hostsecrets/<name>) shared into
+          this guest. null shares every secret the host decrypts (the old behaviour);
+          a list shares only those; [] shares none and drops the /run/hostsecrets
+          mount. Scoping needs the agenix backend (the stable copy); on the Proton
+          backend a list still shares the whole directory (with a warning).
+        '';
       };
 
       egressRateLimit = lib.mkOption {
@@ -192,15 +223,15 @@
             ];
 
           shares =
-            lib.optionals config.calamoose._secretsEnabled [
+            lib.optionals (guestSecretsShared vm) [
               {
                 proto = "virtiofs";
                 tag = "agenix";
                 # Backend-aware: share whichever runtime dir holds the decrypted
-                # host secrets (see hostSecretsSource above). tag + mountPoint are
-                # unchanged so guests keep using /run/hostsecrets/* regardless of
-                # backend. Guests only ever read.
-                source = hostSecretsSource;
+                # host secrets (see hostSecretsSource above), or this guest's own
+                # subset (`secrets`). tag + mountPoint are unchanged so guests keep
+                # using /run/hostsecrets/* regardless. Guests only ever read.
+                source = guestSecretsSource name vm;
                 mountPoint = "/run/hostsecrets";
                 readOnly = true;
               }
@@ -304,6 +335,18 @@ in {
   };
 
   config = lib.mkIf cfg.enable {
+    assertions =
+      lib.mapAttrsToList (name: vm: {
+        assertion = vm.secrets == null || secretsBackend != "agenix" || lib.all (s: builtins.hasAttr s config.age.secrets) vm.secrets;
+        message = "cala-vm-manager: VM '${name}' lists secrets the host does not declare: ${lib.concatStringsSep ", " (lib.filter (s: !(builtins.hasAttr s config.age.secrets)) (
+          if vm.secrets == null
+          then []
+          else vm.secrets
+        ))}";
+      })
+      cfg.vms;
+    warnings = lib.mapAttrsToList (name: _: "cala-vm-manager: VM '${name}' sets `secrets`, but scoping needs the agenix backend; it gets the whole secrets directory.") (lib.filterAttrs (_: vm: vm.secrets != null && vm.secrets != [] && !useStableCopy) cfg.vms);
+
     # On the agenix backend the host's secrets are only populated post-boot by
     # agenix-rerun (modules/agenix: stage-2 activation runs before pcscd exists,
     # so boot-time decryption always fails). The stable copy is refreshed right

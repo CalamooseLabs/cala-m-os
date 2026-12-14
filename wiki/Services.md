@@ -83,7 +83,9 @@ services.cala-certs = {
 | `enable` | bool | Turn it on |
 | `devicePath` | path | Directory of per-device `host.nix`/`guest.nix` passthrough modules |
 | `networkInterface` | str | Host NIC the guests' macvtap bridges attach to |
-| `vms` | attrsOf (submodule) | The guests, keyed by name (typed submodule: `storage`, `devices`, `shares`, `autostart`, `ipOverride`, …) |
+| `vms` | attrsOf (submodule) | The guests, keyed by name (typed submodule: `storage`, `devices`, `shares`, `secrets`, `autostart`, `ipOverride`, …) |
+
+`vms.<name>.secrets` scopes the host secrets a guest receives: `null` (default) shares every secret the host decrypts, a list shares only those names (a per-guest copy under `/run/vm-hostsecrets.d/<name>`), `[]` drops the `/run/hostsecrets` mount. An assertion rejects a name the host does not declare. On `homelab`: `torrent` gets `proton-vpn.conf` + `qbit-password`, `security` the two `protect-*` files, `media` and `monitor` nothing.
 
 **The one constraint that shapes its usage:** NixOS forbids `imports` from depending on `config`. The per-device **host** passthrough files must be top-level imports, but they're derived from the `vms` set. So they're split into a tiny static helper:
 
@@ -103,6 +105,47 @@ services.cala-vm-manager = {
 ```
 
 `host-imports.nix` is a pure function `{devicePath, vms} → [ device host.nix paths ]`. Everything else (the `microvm.vms` config, guest networking) flows through the `config = mkIf cfg.enable` block. The microvm host module is imported statically inside the service module.
+
+---
+
+## `cala-health` — homelab dashboard health checks
+
+`services/cala-health/` runs one machine's checks for the [[homelab status dashboard|Services#homelab-status-dashboard]]. Enable it with `services.cala-health = { enable = true; machine = "<host|media|torrent|security>"; };` — the checks themselves live in `services/cala-health/checks/<machine>.nix` (a check is a bash body: exit 0 passes, the last line printed is the message shown on the dashboard).
+
+- `cala-health.timer` → `cala-health.service` (root, every minute, each check under a timeout) writes `/run/cala-health/status.json`.
+- `cala-health.socket` (tcp `homelabStatus.healthPort`, 9876; the firewall admits `ip.lab.monitor` only) → `cala-health-http@` (DynamicUser, one per request): `GET /status`, `GET /check/<name>` → 200 when passed and fresh, else 503. A result older than 5 minutes reads as **stale** (failed).
+- On the box: `sudo cala-health` runs every check now and prints the results.
+
+## `cala-nfs-guard` — services that need the NAS
+
+`services/nfs-guard/` replaces `RequiresMountsFor=` for services that must never run without their NFS paths (Plex would purge its library, the \*arr apps would back up to the local root): `services.cala-nfs-guard.services.<unit> = [paths]` adds `WantsMountsFor=`, a root `ExecStartPre` that starts the mount units and waits (~75 s), and `Restart=on-failure`. A NAS that comes up after the guest (normal after a power cut) no longer leaves the service "dependency failed" for good: it starts a minute or two after the NAS. Used by `plex`, `radarr`, `sonarr`, `prowlarr` and (on `/data`) `qbittorrent`.
+
+## Homelab status dashboard
+
+The `monitor` guest (`hosts/monitor`, X-Small on `homelab`'s **eno1**, `10.10.10.21`) is the dashboard:
+
+| URL | What |
+|-----|------|
+| `https://status.calamooselabs.com` | Gatus: every check with uptime history; hover a red check for the reason |
+| `https://home.calamooselabs.com` | Homepage: status summary, live traffic per interface (Glances), traffic totals, links to the apps |
+| `https://home.calamooselabs.com/traffic/` | vnStat graphs per interface (hourly, 5-minute, daily, monthly) |
+
+Both names need a LAN DNS record pointing at `10.10.10.21`. Nothing in the dashboard holds a password or API key.
+
+**Why eno1:** a macvtap guest cannot reach the host's own address on the same NIC. The host's IP is on eno2 (with `torrent` and `security`), so a dashboard on the host could not see those guests; from eno1 the monitor reaches the host and every guest through the switch.
+
+**What is checked**
+
+- *Directly by Gatus:* gateway, Internet, LAN DNS, the NAS (ping + NFS port), each VM, Plex/Radarr/Sonarr/Prowlarr/qBittorrent through their HTTPS names (and the certificate, ≥ 21 days left), **qBittorrent refusing LAN clients without a password** (expects 403), the camera wall.
+- *By each machine (`cala-health`):*
+  - host: guests running, secrets decrypted (YubiKey present at boot), the wildcard cert is real (not the placeholder) and ≥ 21 days, disk < 85 %, eno1/eno2 up;
+  - media: Plex up, claimed with libraries, **remote access mapped** (Plex's own `/myplex/account` state), the Arc B50 render node, NFS mounts, daily backup < 36 h;
+  - torrent: **VPN kill-switch** (default via wg0, `unreachable` fallback, no IPv6 path, forward filter present), WireGuard handshake < 5 min, **exit IP ≠ home IP**, **DNS only through the tunnel**, qBittorrent bound to wg0 and connected, **Plex reachable on the home IP from the Internet** (tested from inside the VPN), each \*arr app's own health, NFS mounts, backups;
+  - security: service up, every camera connected;
+  - every machine: no failed units.
+- *Traffic:* the host's `eno1`/`eno2` carry everything; each guest's `vm-<name>` link is a host interface whose rx/tx is that guest's download/upload. Glances (loopback, live) and vnStat (history) on the host, served to the monitor only on `http://10.10.10.15:9877`.
+
+The Gatus history (sqlite in the guest) is disposable: nothing to back up or restore.
 
 ---
 

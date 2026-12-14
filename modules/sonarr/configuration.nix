@@ -3,7 +3,10 @@
   inputs,
   ...
 }: {
-  imports = [inputs.antlers.nixosModules.antlers-scripts];
+  imports = [
+    inputs.antlers.nixosModules.antlers-scripts
+    ../../services/nfs-guard
+  ];
 
   services.sonarr = {
     enable = true;
@@ -20,7 +23,7 @@
   boot.supportedFilesystems = ["nfs"];
 
   # nofail: a missing NAS must not wedge the guest's boot; everything that
-  # touches the share waits for it via RequiresMountsFor instead.
+  # touches the share waits for it via services/nfs-guard instead.
   fileSystems."/mnt/backups/sonarr" = {
     device = "${cala-m-os.nfs.server}:${cala-m-os.nfs.backup.sonarr}";
     fsType = "nfs";
@@ -30,7 +33,8 @@
   # Sonarr's scheduled backups (Settings -> General -> Backups) target
   # /mnt/backups/sonarr; never let it start with the share unmounted, or it
   # writes them into the empty mountpoint on the local root instead.
-  systemd.services.sonarr.unitConfig.RequiresMountsFor = ["/mnt/backups/sonarr"];
+  # (services/nfs-guard: retried until the NAS is back, never started without it.)
+  services.cala-nfs-guard.services.sonarr = ["/mnt/backups/sonarr"];
 
   # The nixpkgs sonarr module only declares StateDirectory=sonarr; Sonarr itself
   # creates .config/NzbDrone a few seconds after its first start. The first-boot

@@ -29,5 +29,13 @@ in {
       # Enrolls services.unifi-protect-monitor on THIS guest only (not the shared server user).
       extra_user_modules = {server = ["unifi-protect-monitor"];};
     })
+
+    # Health checks for the homelab dashboard (service up, every camera connected)
+    ../../services/cala-health
   ];
+
+  services.cala-health = {
+    enable = true;
+    machine = "security";
+  };
 }

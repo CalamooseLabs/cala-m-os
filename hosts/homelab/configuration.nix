@@ -30,7 +30,11 @@ in {
         extra_user_modules = {};
       })
     ]
-    ++ lib.optional (!initialInstallMode) ./vms.nix;
+    ++ lib.optionals (!initialInstallMode) [
+      ./vms.nix
+      # The host's half of the status dashboard (health checks, traffic stats)
+      ./monitoring.nix
+    ];
 
   networking.hostName = "homelab";
 
@@ -66,6 +70,13 @@ in {
     };
     nameservers = [cala-m-os.ip.lab.gateway];
   };
+
+  # eno1 is up on the same LAN as eno2 but carries no host address. With Linux's
+  # default arp_ignore=0 it would still answer ARP for 10.10.10.15 with ITS MAC
+  # ("ARP flux"); a client that learns that MAC sends to eno1, where the reverse-
+  # path filter drops it (the route back is eno2). Only answer ARP for addresses
+  # on the interface asked: eno1 then never answers. Guests on eno1 are unaffected.
+  boot.kernel.sysctl."net.ipv4.conf.eno1.arp_ignore" = 1;
 
   boot.kernelModules = [
     "vfio"

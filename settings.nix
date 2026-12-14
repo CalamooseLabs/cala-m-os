@@ -27,6 +27,7 @@
       homelab = "10.10.10.15";
       tci = "10.10.10.16"; # TCI private soul-link fleet (set a matching DHCP reservation)
       security = "10.10.10.20"; # UniFi Protect camera-wall VM (static via vm-manager, MAC 02:00:00:00:00:20 — keep it out of the DHCP pool)
+      monitor = "10.10.10.21"; # Status dashboard VM on homelab (static via vm-manager, MAC 02:00:00:00:00:21 — keep it out of the DHCP pool)
       torrent = "10.10.10.35";
       htpc = "10.10.10.40";
       lanstation-1 = "10.10.10.41";
@@ -74,6 +75,24 @@
     # The proxy's public IPv4 (Hetzner Cloud Console), what broadcast dials. The address
     # alone: the port is `port` above. null until known.
     endpoint = null;
+  };
+
+  # The homelab status dashboard (hosts/monitor, services/cala-health). The `monitor`
+  # guest (ip.lab.monitor) runs Gatus + Homepage and polls a small health endpoint on
+  # the homelab host and on each guest; only the monitor's address may reach it.
+  homelabStatus = {
+    # LAN names served by the monitor's Caddy (wildcard cert). Both need a LAN DNS
+    # record pointing at ip.lab.monitor, wherever plex/radarr/... records live today.
+    statusHost = "status"; # Gatus: every check, with history
+    homeHost = "home"; # Homepage: one page with status, live traffic and links
+    # Port of the per-machine health endpoint (plain HTTP, monitor-only).
+    healthPort = 9876;
+    # Port of the homelab host's traffic endpoint (Glances API + vnstat graphs; monitor-only).
+    trafficPort = 9877;
+    # The WAN port the router forwards to Plex (media guest, tcp 32400). The torrent
+    # guest calls the home IP on this port FROM the VPN, i.e. from the Internet, to
+    # prove remote access works end to end. Change it if the forward uses another port.
+    plexPublicPort = 32400;
   };
 
   # NAS NFS Paths

@@ -199,140 +199,138 @@ in {
         exit 1
       '';
 
-      serviceConfig = {
+      # The namespace FAILS CLOSED. Nothing in it can reach anything but the
+      # VPN endpoint unless wg0 is up and carries the default route:
+      #   - an `unreachable` default (IPv4 and IPv6, metric 4096) exists from the
+      #     first moment, so a missing or deleted wg0 never falls back to veth;
+      #   - the only route through veth is the endpoint /32 (the tunnel's own UDP);
+      #   - the guest forwards and masquerades only that UDP flow (chain
+      #     qbt-vpn-fwd), so even a wrong route in the namespace cannot reach the
+      #     LAN or the Internet in the clear;
+      #   - cleanup runs as ExecStopPost, which systemd also runs after a FAILED
+      #     start (ExecStop runs only after a successful one), so a half-built
+      #     namespace never lingers.
+      # On top of that qbittorrent.service Requires+BindsTo this unit and binds
+      # libtorrent to wg0 (Session\Interface), and cala-health checks all of it.
+      serviceConfig = let
+        cleanup = pkgs.writeShellScript "wireguard-namespace-cleanup" ''
+          ${pkgs.iproute2}/bin/ip netns exec vpn-qbt ${pkgs.wireguard-tools}/bin/wg-quick down wg0 2>/dev/null || true
+          ${pkgs.iproute2}/bin/ip link del veth-host 2>/dev/null || true
+          ${pkgs.iproute2}/bin/ip netns del vpn-qbt 2>/dev/null || true
+          # Current rules (qbt-vpn-fwd chain + endpoint-only MASQUERADE).
+          ${pkgs.iptables}/bin/iptables -D FORWARD -i veth-host -j qbt-vpn-fwd 2>/dev/null || true
+          ${pkgs.iptables}/bin/iptables -D FORWARD -o veth-host -j qbt-vpn-fwd 2>/dev/null || true
+          ${pkgs.iptables}/bin/iptables -F qbt-vpn-fwd 2>/dev/null || true
+          ${pkgs.iptables}/bin/iptables -X qbt-vpn-fwd 2>/dev/null || true
+          while ${pkgs.iptables}/bin/iptables -t nat -S POSTROUTING | ${pkgs.gnugrep}/bin/grep -q -- '--comment qbt-vpn'; do
+            rule="$(${pkgs.iptables}/bin/iptables -t nat -S POSTROUTING | ${pkgs.gnugrep}/bin/grep -m1 -- '--comment qbt-vpn' | ${pkgs.gnused}/bin/sed 's/^-A /-D /')"
+            eval "${pkgs.iptables}/bin/iptables -t nat $rule" || break
+          done
+          # Rules of the earlier, permissive version of this unit (an upgrade without
+          # a reboot would otherwise leave them in place).
+          ${pkgs.iptables}/bin/iptables -t nat -D POSTROUTING -s 10.200.200.0/24 -j MASQUERADE 2>/dev/null || true
+          ${pkgs.iptables}/bin/iptables -D FORWARD -i veth-host -j ACCEPT 2>/dev/null || true
+          ${pkgs.iptables}/bin/iptables -D FORWARD -o veth-host -j ACCEPT 2>/dev/null || true
+          rm -f /tmp/wg0.conf
+          rm -rf /run/qbt-vpn/wg.*
+        '';
+      in {
         Type = "oneshot";
         RemainAfterExit = true;
+        # /run/qbt-vpn: the namespace's resolv.conf (bound into qbittorrent.service)
+        # and the private temp copy of the WireGuard config.
+        RuntimeDirectory = "qbt-vpn";
+        RuntimeDirectoryMode = "0755";
         ExecStart = pkgs.writeScript "wireguard-namespace-start" ''
           #!${pkgs.bash}/bin/bash
-          set -e  # Exit on any error
+          set -euo pipefail
+          # The temp config holds the PrivateKey: never world-readable.
+          umask 077
+          IP=${pkgs.iproute2}/bin/ip
+          IPT=${pkgs.iptables}/bin/iptables
+          CONF=${cfg.wireguardConfigFile}
 
-          echo "=== Starting WireGuard namespace setup (wg-quick method) ==="
+          echo "=== Starting WireGuard namespace setup (fail-closed) ==="
+          ${cleanup}
 
-          # **Cleanup previous state**
-          echo "Cleaning up old namespace and interfaces..."
-          ${pkgs.iproute2}/bin/ip link del veth-host 2>/dev/null || true
-          ${pkgs.iproute2}/bin/ip netns del vpn-qbt 2>/dev/null || true
-          ${pkgs.iptables}/bin/iptables -t nat -D POSTROUTING -s 10.200.200.0/24 -j MASQUERADE 2>/dev/null || true
-          ${pkgs.iptables}/bin/iptables -D FORWARD -i veth-host -j ACCEPT 2>/dev/null || true
-          ${pkgs.iptables}/bin/iptables -D FORWARD -o veth-host -j ACCEPT 2>/dev/null || true
+          # **Read the endpoint and the in-tunnel DNS from the config**
+          ENDPOINT_LINE="$(${pkgs.gnugrep}/bin/grep -m1 '^[[:space:]]*Endpoint' "$CONF" || true)"
+          ENDPOINT="$(echo "''${ENDPOINT_LINE#*=}" | ${pkgs.findutils}/bin/xargs)"
+          ENDPOINT_IP="''${ENDPOINT%:*}"
+          ENDPOINT_PORT="''${ENDPOINT##*:}"
+          if ! [[ "$ENDPOINT_IP" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ && "$ENDPOINT_PORT" =~ ^[0-9]+$ ]]; then
+            echo "wireguard-namespace: Endpoint must be IPv4:port, got '$ENDPOINT' -- refusing to start" >&2
+            exit 1
+          fi
+          echo "VPN endpoint: $ENDPOINT_IP:$ENDPOINT_PORT"
+          # ProtonVPN's resolver inside the tunnel (10.2.0.1 in every Proton
+          # WireGuard config); the first IPv4 of the DNS line, else that default.
+          DNS_IP="$(${pkgs.gnugrep}/bin/grep -m1 '^[[:space:]]*DNS' "$CONF" | ${pkgs.gnugrep}/bin/grep -oE '[0-9]{1,3}(\.[0-9]{1,3}){3}' | ${pkgs.coreutils}/bin/head -n1 || true)"
+          DNS_IP="''${DNS_IP:-10.2.0.1}"
+          printf 'nameserver %s\noptions edns0\n' "$DNS_IP" > /run/qbt-vpn/resolv.conf
+          chmod 0644 /run/qbt-vpn/resolv.conf
+          echo "In-tunnel DNS: $DNS_IP"
 
-          sleep 2
+          # **Namespace, closed from the start**
+          $IP netns add vpn-qbt
+          $IP -n vpn-qbt link set lo up
+          $IP -n vpn-qbt route add unreachable default metric 4096
+          # (With IPv6 off in the kernel there is no IPv6 path to close.)
+          $IP -n vpn-qbt -6 route add unreachable default metric 4096 2>/dev/null \
+            || echo "IPv6 unavailable in the namespace: nothing to close"
 
-          # **Create network namespace**
-          echo "Creating network namespace 'vpn-qbt'..."
-          ${pkgs.iproute2}/bin/ip netns add vpn-qbt
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt link set lo up
+          # **veth pair connecting namespace to guest**
+          $IP link add veth-host type veth peer name veth-vpn
+          $IP link set veth-vpn netns vpn-qbt
+          $IP addr add 10.200.200.1/24 dev veth-host
+          $IP link set veth-host up
+          $IP -n vpn-qbt addr add 10.200.200.2/24 dev veth-vpn
+          $IP -n vpn-qbt link set veth-vpn up
 
-          # **Create veth pair connecting namespace to host**
-          echo "Creating veth pair..."
-          ${pkgs.iproute2}/bin/ip link add veth-host type veth peer name veth-vpn
-          ${pkgs.iproute2}/bin/ip link set veth-vpn netns vpn-qbt
+          # Only the tunnel's own UDP goes through veth.
+          $IP -n vpn-qbt route add "$ENDPOINT_IP/32" via 10.200.200.1 dev veth-vpn
 
-          # Configure host side
-          ${pkgs.iproute2}/bin/ip addr add 10.200.200.1/24 dev veth-host
-          ${pkgs.iproute2}/bin/ip link set veth-host up
+          # **Guest side: forward + NAT that one flow, drop everything else**
+          ${pkgs.procps}/bin/sysctl -q -w net.ipv4.ip_forward=1
+          $IPT -N qbt-vpn-fwd
+          $IPT -A qbt-vpn-fwd -i veth-host -s 10.200.200.2 -d "$ENDPOINT_IP" -p udp --dport "$ENDPOINT_PORT" -j ACCEPT
+          $IPT -A qbt-vpn-fwd -o veth-host -s "$ENDPOINT_IP" -d 10.200.200.2 -p udp --sport "$ENDPOINT_PORT" -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+          $IPT -A qbt-vpn-fwd -j DROP
+          $IPT -I FORWARD 1 -i veth-host -j qbt-vpn-fwd
+          $IPT -I FORWARD 1 -o veth-host -j qbt-vpn-fwd
+          $IPT -t nat -A POSTROUTING -s 10.200.200.2 -d "$ENDPOINT_IP" -p udp --dport "$ENDPOINT_PORT" -m comment --comment qbt-vpn -j MASQUERADE
 
-          # Configure namespace side
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt addr add 10.200.200.2/24 dev veth-vpn
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt link set veth-vpn up
-
-          # **Set default route in namespace (initially through veth)**
-          echo "Setting initial default route through veth..."
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt route add default via 10.200.200.1 dev veth-vpn
-
-          # **Extract ProtonVPN endpoint IP for special routing**
-          ENDPOINT_LINE=$(grep '^Endpoint' ${cfg.wireguardConfigFile})
-          ENDPOINT_IP=$(echo "$ENDPOINT_LINE" | cut -d'=' -f2 | cut -d':' -f1 | xargs)
-          ENDPOINT_PORT=$(echo "$ENDPOINT_LINE" | cut -d':' -f2 | xargs)
-          echo "ProtonVPN endpoint: $ENDPOINT_IP:$ENDPOINT_PORT"
-
-          # **CRITICAL: Add specific route for VPN endpoint through veth**
-          echo "Adding route for VPN endpoint through veth..."
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt route add $ENDPOINT_IP/32 via 10.200.200.1 dev veth-vpn
-
-          # **FIXED: Use proper filename for wg-quick**
-          echo "Creating modified WireGuard config for namespace..."
-          TEMP_CONFIG=/tmp/wg0.conf  # Must be named interface_name.conf
-
-          # Copy config but:
-          # 1. Remove DNS lines (causes issues in namespace)
-          # 2. Add "Table = off" to prevent wg-quick from messing with routing
+          # **WireGuard config for the namespace**: DNS lines dropped (wg-quick
+          # would rewrite the guest's resolver), Table = off (routes are ours).
+          TEMP_DIR="$(${pkgs.coreutils}/bin/mktemp -d /run/qbt-vpn/wg.XXXXXX)"
+          trap 'rm -rf "$TEMP_DIR"' EXIT
+          TEMP_CONFIG="$TEMP_DIR/wg0.conf"  # wg-quick names the interface after the file
           {
-            # Process Interface section
-            sed -n '1,/^\[Peer\]/p' ${cfg.wireguardConfigFile} | head -n -1 | grep -v '^DNS'
-            echo "Table = off"  # Prevent wg-quick from adding routes
+            ${pkgs.gnused}/bin/sed -n '1,/^\[Peer\]/p' "$CONF" | ${pkgs.coreutils}/bin/head -n -1 | ${pkgs.gnugrep}/bin/grep -v '^[[:space:]]*DNS' || true
+            echo "Table = off"
             echo ""
-            # Add Peer section as-is
-            sed -n '/^\[Peer\]/,$p' ${cfg.wireguardConfigFile}
+            ${pkgs.gnused}/bin/sed -n '/^\[Peer\]/,$p' "$CONF"
           } > "$TEMP_CONFIG"
 
-          echo "Modified config created at $TEMP_CONFIG"
-
-          # **Enable IP forwarding on HOST**
-          echo "Enabling IP forwarding on host..."
-          ${pkgs.procps}/bin/sysctl -w net.ipv4.ip_forward=1
-
-          # **Setup NAT on HOST for namespace traffic**
-          echo "Setting up NAT on host..."
-          ${pkgs.iptables}/bin/iptables -t nat -A POSTROUTING -s 10.200.200.0/24 -j MASQUERADE
-          ${pkgs.iptables}/bin/iptables -I FORWARD -i veth-host -j ACCEPT
-          ${pkgs.iptables}/bin/iptables -I FORWARD -o veth-host -j ACCEPT
-
-          # **FIXED: Use the config file path directly**
           echo "Starting WireGuard with wg-quick..."
-          ${pkgs.iproute2}/bin/ip netns exec vpn-qbt ${pkgs.wireguard-tools}/bin/wg-quick up "$TEMP_CONFIG"
+          $IP netns exec vpn-qbt ${pkgs.wireguard-tools}/bin/wg-quick up "$TEMP_CONFIG"
 
-          # **Update default route to use WireGuard (but keep endpoint through veth)**
-          echo "Updating default route to use WireGuard tunnel..."
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt route del default 2>/dev/null || true
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt route add default dev wg0
+          # **Default route through the tunnel** (the unreachable one stays as the
+          # fallback underneath it).
+          $IP -n vpn-qbt route add default dev wg0
 
-          # **Re-ensure endpoint still routes through veth (critical)**
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt route del $ENDPOINT_IP/32 2>/dev/null || true
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt route add $ENDPOINT_IP/32 via 10.200.200.1 dev veth-vpn
-
-          # **Clean up temp config**
-          rm -f "$TEMP_CONFIG"
-
-          # **Verify routing table**
           echo ""
           echo "=== Routing table in namespace ==="
-          ${pkgs.iproute2}/bin/ip -n vpn-qbt route show
-
-          # **Show WireGuard status**
+          $IP -n vpn-qbt route show
+          $IP -n vpn-qbt -6 route show
           echo ""
           echo "=== WireGuard status ==="
-          ${pkgs.iproute2}/bin/ip netns exec vpn-qbt ${pkgs.wireguard-tools}/bin/wg show
-
-          # **Wait for handshake**
-          echo ""
-          echo "Waiting for handshake..."
-          sleep 3
-
+          $IP netns exec vpn-qbt ${pkgs.wireguard-tools}/bin/wg show
           echo "=== Setup complete ==="
-          echo "To test: sudo ip netns exec vpn-qbt ping 1.1.1.1"
-          echo "To check status: sudo ip netns exec vpn-qbt wg show"
+          echo "Leak check: sudo cala-health run && cat /run/cala-health/status.json"
         '';
 
-        ExecStop = pkgs.writeScript "wireguard-namespace-stop" ''
-          #!${pkgs.bash}/bin/bash
-
-          echo "Stopping WireGuard in namespace..."
-
-          # Stop WireGuard if running
-          ${pkgs.iproute2}/bin/ip netns exec vpn-qbt ${pkgs.wireguard-tools}/bin/wg-quick down wg0 2>/dev/null || true
-
-          # Clean up namespace and veth
-          ${pkgs.iproute2}/bin/ip link del veth-host 2>/dev/null || true
-          ${pkgs.iproute2}/bin/ip netns del vpn-qbt 2>/dev/null || true
-
-          # Clean up NAT rules
-          ${pkgs.iptables}/bin/iptables -t nat -D POSTROUTING -s 10.200.200.0/24 -j MASQUERADE 2>/dev/null || true
-          ${pkgs.iptables}/bin/iptables -D FORWARD -i veth-host -j ACCEPT 2>/dev/null || true
-          ${pkgs.iptables}/bin/iptables -D FORWARD -o veth-host -j ACCEPT 2>/dev/null || true
-
-          echo "Cleanup complete"
-        '';
+        ExecStopPost = "${cleanup}";
 
         # Restart policy
         Restart = "on-failure";
@@ -341,6 +339,9 @@ in {
         StartLimitIntervalSec = 60;
       };
     };
+
+    # `ip netns exec vpn-qbt <cmd>` (diagnostics) resolves through the tunnel too.
+    environment.etc."netns/vpn-qbt/resolv.conf".source = "/run/qbt-vpn/resolv.conf";
 
     # **Password setup service**
     systemd.services.qbittorrent-setup-password = {
@@ -409,6 +410,15 @@ in {
         PASSWORD_HASH=$(cat /var/lib/qbittorrent/password_hash)
 
         # **Generate qBittorrent configuration**
+        # WebUI auth: only the guest's own side of the veth (10.200.200.1: the
+        # *arr apps, qbittorrent-backup, cala-health) skips the login. Caddy also
+        # connects from 10.200.200.1, so it is a TRUSTED REVERSE PROXY: qBittorrent
+        # then judges a proxied request by Caddy's X-Forwarded-For (the browser's
+        # LAN address, which Caddy sets and a client cannot spoof) and asks it for
+        # the password. Before this, every LAN device reached the WebUI through
+        # https://qbit.<fqdn> with no password at all. CSRF protection is on: the
+        # browser's Origin matches the proxied Host, and the direct API callers
+        # send no Origin/Referer.
         cat > /var/lib/qbittorrent/qBittorrent/config/qBittorrent.conf <<EOF
         [Application]
         FileLogger\Enabled=true
@@ -456,10 +466,12 @@ in {
         WebUI\Username=${cfg.webUI.username}
         WebUI\Password_PBKDF2=$PASSWORD_HASH
         WebUI\LocalHostAuth=false
-        WebUI\AuthSubnetWhitelistEnabled=true
-        WebUI\AuthSubnetWhitelist=10.200.200.0/24,127.0.0.1/32
         WebUI\Address=10.200.200.2
-        WebUI\CSRFProtection=false
+        WebUI\AuthSubnetWhitelistEnabled=true
+        WebUI\AuthSubnetWhitelist=10.200.200.1/32
+        WebUI\ReverseProxySupportEnabled=true
+        WebUI\TrustedReverseProxiesList=10.200.200.1
+        WebUI\CSRFProtection=true
         ${optionalString (cfg.webUI.serverDomains != []) ''
           WebUI\ServerDomains=${concatStringsSep ";" cfg.webUI.serverDomains}
         ''}
@@ -489,6 +501,22 @@ in {
         # **Run in the VPN namespace**
         NetworkNamespacePath = "/var/run/netns/vpn-qbt";
         PrivateNetwork = false;
+
+        # **DNS through the tunnel, never through the guest's resolver.**
+        # NetworkNamespacePath moves only the network: name lookups would still
+        # reach nsncd (/run/nscd/socket) and systemd-resolved over Unix sockets,
+        # which are not network-namespaced, and those forward to the gateway on
+        # the clear LAN -- every tracker/DHT/RSS hostname leaked to the home
+        # resolver. Hide both, and put the tunnel's resolver (written by
+        # wireguard-namespace from the config's DNS line, normally 10.2.0.1)
+        # where /etc/resolv.conf points (the resolved stub path). glibc then falls
+        # through to its built-in `dns` source, which queries it via wg0.
+        InaccessiblePaths = ["-/run/nscd"];
+        TemporaryFileSystem = ["/run/systemd/resolve:ro"];
+        BindReadOnlyPaths = [
+          "/run/qbt-vpn/resolv.conf:/run/systemd/resolve/stub-resolv.conf"
+          "/run/qbt-vpn/resolv.conf:/run/systemd/resolve/resolv.conf"
+        ];
 
         ExecStart = ''
           ${pkgs.qbittorrent-nox}/bin/qbittorrent-nox \

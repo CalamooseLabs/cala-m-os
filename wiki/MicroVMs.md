@@ -160,7 +160,7 @@ flowchart TD
     V2["nix-store-&lt;name&gt;.img → /nix/.rw-store (50G)<br/>if storeOnDisk"]
   end
   subgraph "virtiofs shares"
-    S1["/run/agenix → /run/hostsecrets (if enableSecrets)"]
+    S1["host secrets → /run/hostsecrets (if enableSecrets; per-guest subset with vms.&lt;name&gt;.secrets)"]
     S2["vm.shares (custom, e.g. acmecerts)"]
     S3["/nix/store → /nix/.ro-store (if shareStore)"]
   end
@@ -168,7 +168,7 @@ flowchart TD
 
 - **Root volume** `<name>-vm.img` sized `storage * 1024` MB.
 - **Writable store** `nix-store-<name>.img` (50 GB) when `storeOnDisk`.
-- **agenix share** read-only `/run/agenix → /run/hostsecrets` (gated on `enableSecrets`) — see [[Secrets & Security|Secrets-and-Security]].
+- **agenix share** read-only host secrets → `/run/hostsecrets` (gated on `enableSecrets`; a guest that sets `secrets = [...]` gets only those names, `secrets = []` gets no share) — see [[Secrets & Security|Secrets-and-Security]].
 - **Custom shares** from `vm.shares` (e.g. homelab shares `/var/lib/acme/<fqdn> → /mnt/acme` for the media/torrent guests so Caddy can read certs).
 - **Read-only store** `/nix/store → /nix/.ro-store` when `shareStore` (default).
 
@@ -180,7 +180,7 @@ The manager passes `inputs`, `cala-m-os`, `initialInstallMode` into each guest's
 
 | Host | NIC | Guests |
 |------|-----|--------|
-| `homelab` | `eno2` (`media` on `eno1`) | `media` (Plex, passthrough `arc-b50` GPU, 10GbE port to itself), `torrent` (\*arr + qBittorrent/VPN), `security` (UniFi Protect camera wall) |
+| `homelab` | `eno2` (`media` on `eno1`) | `media` (Plex, passthrough `arc-b50` GPU, 10GbE port to itself), `torrent` (\*arr + qBittorrent/VPN), `security` (UniFi Protect camera wall), `monitor` (status dashboard, on `eno1`) |
 | `livedata` | `enp88s0` | `openreturn`, `quorumcall` (10.1.10.0/24, custom gateway/DNS) |
 | `lanstation` | `eno2` | one GPU-passthrough gaming VM (WIP — `vms.nix` not yet imported) |
 

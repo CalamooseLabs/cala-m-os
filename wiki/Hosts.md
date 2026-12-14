@@ -15,7 +15,7 @@ These are the machines declared in `flake.nix` under `nixosConfigurations` (buil
 | `lanstation` | `B760-PLUS` | Workstation | `gamer` | on | VFIO/VM host; receives `self`; static NICs (NetworkManager forced off) |
 | `devbox` | `FW16-AMD-AI` | Workstation | `debugger` | on | Framework 16 + NVIDIA 5070; printing; docs forced on |
 | `ephemeral` | `ZIMA` | Workstation | `void` | on | Zima Board 2 SBC |
-| `homelab` | `MS-02` | Workstation | `server` | on | MicroVM host (media + torrent + security guests); ACME certs; receives `self`; see [[Disaster Recovery|Disaster-Recovery]] |
+| `homelab` | `MS-02` | Workstation | `server` | on | MicroVM host (media + torrent + security + monitor guests); ACME certs; receives `self`; see [[Disaster Recovery|Disaster-Recovery]] |
 | `simple` | `FW13-12XXP` | Workstation | `basic` | on | Framework 13 (12th-gen Intel); imports `_core/configuration.nix` directly |
 | `battlestation` | `B850-MAX` | Workstation | `gamer` | **off** | Ryzen 9800X3D + RTX 5090; PipeWire |
 | `broadcast` | `TRX50-SAGE` | Workstation | `streamer` | online | Threadripper + RTX Pro 4000; headless GPU mailroom host (mailroom's own OBS on the card, to Twitch + YouTube; multichat, chat-cards and cobblemon-overlay beside it, as static services that can each be moved to a mailroom plugin), greetd off; its dashboard is also served outside the LAN by `broadcast-proxy`, over a WireGuard tunnel this box dials; private `mailroom` input, fetched with the GitHub token the box gets from Proton Pass |
@@ -46,6 +46,7 @@ These are the machines declared in `flake.nix` under `nixosConfigurations` (buil
 | `media` | VM `Medium` | `homelab` | Plex media server |
 | `torrent` | VM `X-Small` | `homelab` | \*arr stack + qBittorrent over VPN |
 | `security` | VM `X-Small` | `homelab` | UniFi Protect camera wall (`10.10.10.20`) |
+| `monitor` | VM `X-Small` | `homelab` | Status dashboard: Gatus + Homepage (`10.10.10.21`, eno1); see [[Services|Services#homelab-status-dashboard]] |
 | `quorumcall` | VM `Small` | `livedata` | QuorumCall service |
 | `htpc` | VM `Large` | (planned) | Home-theater PC |
 | `vault` | VM `Small` | (planned) | Local Steam cache (Arion lancache) |
