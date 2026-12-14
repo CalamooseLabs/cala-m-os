@@ -182,7 +182,7 @@ sudo mailroom-proxy sessions [<name>]        # who is signed in, from where, wit
 sudo mailroom-proxy revoke --id <ID>         # ends one session at once (revoke <name>: all of one account; revoke --all: everybody)
 ```
 
-While the disk is full (`status` shows "cannot be written"), `revoke` and `unlock` change the running daemon only: after their usual line they print "not saved: …" and end with exit status 5. Make room and do not restart ([above](#deploy-the-broadcast-proxy)).
+While the disk is full (`status` shows "cannot be written"), `revoke` and `unlock` change the running daemon only: after their usual line they print "not saved: …" and end with exit status 5. `user passwd` and `user enable`, when there was still room for the account file, lift that name's locks in the running daemon only as well: they then print "locks of NAME are lifted in the running daemon only: …" and still end with exit status 0, because the account change itself is saved, and `sudo mailroom-proxy unlock NAME` lifts those locks again after a restart. Make room and do not restart ([above](#deploy-the-broadcast-proxy)).
 
 **Read the log.**
 

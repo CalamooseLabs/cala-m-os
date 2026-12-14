@@ -279,9 +279,14 @@
 # usual large users of 20 GB) and do NOT restart or reboot; the daemon writes
 # again by itself within seconds. While the disk is full, `revoke` and
 # `unlock` still work, in the running daemon only, and say so: after their
-# usual line they print "not saved: …" and end with exit status 5. If the
-# daemon was restarted all the same, check `sudo mailroom-proxy sessions` and
-# revoke again what had been ended.
+# usual line they print "not saved: …" and end with exit status 5.
+# `user passwd` and `user enable`, when there was still room for the account
+# file, lift that name's locks in the running daemon only as well: they then
+# print "locks of NAME are lifted in the running daemon only: …" and still
+# end with exit status 0, because the account change itself is saved, and
+# `sudo mailroom-proxy unlock NAME` lifts those locks again after a restart.
+# If the daemon was restarted all the same, check `sudo mailroom-proxy
+# sessions` and revoke again what had been ended.
 # mailroom's docs/PROXY.md, "When the disk is full" and "Troubleshooting".
 # While the daemon restarts, a request waits up to 5 s
 # in Caddy and then gets "The sign-in gateway is restarting"; what was open

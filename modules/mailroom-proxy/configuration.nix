@@ -364,6 +364,13 @@ in {
       # What this file adds is the check below: it fails the build when the
       # generated Caddyfile leaves the API on, whichever module was to turn
       # it off.
+      # The mailroom module also fails the evaluation itself, with an
+      # assertion each, when a host forces services.caddy.enableReload on or
+      # writes an `admin` line of its own, other than `admin off`, into
+      # services.caddy.globalConfig (or forces the module's line out of it);
+      # the check below stays all the same, as the exact one of the two: the
+      # assertion reads the option's text line by line, and the check reads
+      # the built Caddyfile the way Caddy will.
       #
       # nixpkgs' Caddy module only formats the Caddyfile (`caddy fmt`), which
       # takes unknown directives and unbalanced braces. This runs `caddy
