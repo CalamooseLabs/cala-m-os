@@ -136,7 +136,7 @@ Both names need a LAN DNS record pointing at `10.10.10.21`. Nothing in the dashb
 
 **What is checked**
 
-- *Directly by Gatus:* gateway, Internet, LAN DNS, the NAS (ping + NFS port), each VM, Plex/Radarr/Sonarr/Prowlarr/qBittorrent through their HTTPS names (and the certificate, ≥ 21 days left), **qBittorrent refusing LAN clients without a password** (expects 403), the camera wall.
+- *Directly by Gatus:* gateway, Internet, LAN DNS, the NAS (ping + NFS port), each VM, Plex/Radarr/Sonarr/Prowlarr/qBittorrent through their HTTPS names (and the certificate, ≥ 21 days left), qBittorrent's API through Caddy, the camera wall.
 - *By each machine (`cala-health`):*
   - host: guests running, secrets decrypted (YubiKey present at boot), the wildcard cert is real (not the placeholder) and ≥ 21 days, disk < 85 %, eno1/eno2 up;
   - media: Plex up, claimed with libraries, **remote access mapped** (Plex's own `/myplex/account` state), the Arc B50 render node, NFS mounts, daily backup < 36 h;

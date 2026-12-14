@@ -139,6 +139,9 @@ in {
       # any Host by default; restricting it to the proxied name is DNS-rebinding
       # hardening, not a requirement.
       serverDomains = ["qbit.${cala-m-os.fqdn}"];
+      # No login from home: any private (LAN/VLAN) address uses the WebUI directly.
+      # Anything else would get the login page.
+      noLoginNetworks = ["10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16"];
     };
 
     downloads =

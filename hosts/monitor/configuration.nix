@@ -129,13 +129,13 @@
 
     (https "qBittorrent web (qbit.${fqdn})" "Torrent VM: qBittorrent, VPN, *arr" "https://qbit.${fqdn}/" [])
     {
-      # Through Caddy a LAN client must get the login, not the API: the 403 proves the
-      # old "whole LAN gets in without a password" path stays closed.
-      name = "qBittorrent asks LAN clients for a password";
+      # The API answers through Caddy for a LAN client (no login from home, by choice:
+      # services.qbittorrent-vpn.webUI.noLoginNetworks in hosts/torrent).
+      name = "qBittorrent API answers";
       group = "Torrent VM: qBittorrent, VPN, *arr";
       url = "https://qbit.${fqdn}/api/v2/app/version";
       interval = "5m";
-      conditions = ["[STATUS] == 403"];
+      conditions = ["[STATUS] == 200"];
     }
     (https "Radarr (radarr.${fqdn})" "Torrent VM: qBittorrent, VPN, *arr" "https://radarr.${fqdn}/ping" ["[BODY].status == OK"])
     (https "Sonarr (sonarr.${fqdn})" "Torrent VM: qBittorrent, VPN, *arr" "https://sonarr.${fqdn}/ping" ["[BODY].status == OK"])

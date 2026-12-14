@@ -37,6 +37,19 @@ in {
         description = "WebUI username";
       };
 
+      noLoginNetworks = mkOption {
+        type = types.listOf types.str;
+        default = [];
+        example = ["10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16"];
+        description = ''
+          Client networks that use the WebUI without logging in, besides the guest's own
+          side of the veth (10.200.200.1: the *arr apps, the backup, the health checks),
+          which always may. Requests through the reverse proxy are judged by the
+          browser's address (X-Forwarded-For from the trusted proxy), not the proxy's.
+          Empty: everybody else gets the login page.
+        '';
+      };
+
       serverDomains = mkOption {
         type = types.listOf types.str;
         default = [];
@@ -419,15 +432,15 @@ in {
         PASSWORD_HASH=$(cat /var/lib/qbittorrent/password_hash)
 
         # **Generate qBittorrent configuration**
-        # WebUI auth: only the guest's own side of the veth (10.200.200.1: the
-        # *arr apps, qbittorrent-backup, cala-health) skips the login. Caddy also
-        # connects from 10.200.200.1, so it is a TRUSTED REVERSE PROXY: qBittorrent
-        # then judges a proxied request by Caddy's X-Forwarded-For (the browser's
-        # LAN address, which Caddy sets and a client cannot spoof) and asks it for
-        # the password. Before this, every LAN device reached the WebUI through
-        # https://qbit.<fqdn> with no password at all. CSRF protection is on: the
-        # browser's Origin matches the proxied Host, and the direct API callers
-        # send no Origin/Referer.
+        # WebUI auth: the guest's own side of the veth (10.200.200.1: the *arr
+        # apps, qbittorrent-backup, cala-health) and webUI.noLoginNetworks skip the
+        # login. Caddy also connects from 10.200.200.1, so it is a TRUSTED REVERSE
+        # PROXY: qBittorrent judges a proxied request by Caddy's X-Forwarded-For
+        # (the browser's address, which Caddy sets and a client cannot spoof), not
+        # by Caddy's own address -- so the whitelist means what it says. CSRF
+        # protection is on even where no login is asked: a web page a LAN browser
+        # opens cannot drive the WebUI behind its back. The browser's Origin
+        # matches the proxied Host, and the direct API callers send no Origin.
         cat > /var/lib/qbittorrent/qBittorrent/config/qBittorrent.conf <<EOF
         [Application]
         FileLogger\Enabled=true
@@ -477,7 +490,7 @@ in {
         WebUI\LocalHostAuth=false
         WebUI\Address=10.200.200.2
         WebUI\AuthSubnetWhitelistEnabled=true
-        WebUI\AuthSubnetWhitelist=10.200.200.1/32
+        WebUI\AuthSubnetWhitelist=${concatStringsSep "," (["10.200.200.1/32"] ++ cfg.webUI.noLoginNetworks)}
         WebUI\ReverseProxySupportEnabled=true
         WebUI\TrustedReverseProxiesList=10.200.200.1
         WebUI\CSRFProtection=true
