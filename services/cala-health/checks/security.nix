@@ -1,5 +1,5 @@
 # Security guest: the UniFi Protect camera wall.
-{...} @ args: let
+{config, ...} @ args: let
   common = import ../common.nix args;
 in {
   camera-wall = {
@@ -13,14 +13,19 @@ in {
   };
 
   cameras = {
-    description = "Every camera is connected to the Protect console";
+    description = "Every camera is connected (asked of the Protect console itself)";
+    # Straight to the console's integration API: the camera wall's own /api/cameras
+    # keeps serving its last good list when the console is unreachable, so it would
+    # stay green while the console is down.
     script = ''
-      body="$(curl -sS --max-time 20 http://127.0.0.1:8460/api/cameras)" || { echo "camera list unavailable"; exit 1; }
-      err="$(jq -r '.error // ""' <<<"$body")"
-      [ -z "$err" ] || { echo "console: $err"; exit 1; }
-      total="$(jq '.cameras | length' <<<"$body")"
+      console=${config.services.unifi-protect-monitor.consoleIP}
+      key="$(cat /run/hostsecrets/protect-api-key 2>/dev/null)"
+      [ -n "$key" ] || { echo "no Protect API key (/run/hostsecrets/protect-api-key)"; exit 1; }
+      body="$(printf 'X-API-KEY: %s\n' "$key" | curl -fsSk --max-time 20 -H @- "https://$console/proxy/protect/integration/v1/cameras")" \
+        || { echo "the Protect console ($console) does not answer"; exit 1; }
+      total="$(jq 'length' <<<"$body")"
       [ "$total" -gt 0 ] || { echo "the console reports no cameras"; exit 1; }
-      down="$(jq -r '[.cameras[] | select(.state != "CONNECTED") | "\(.name // .id) (\(.state))"] | join(", ")' <<<"$body")"
+      down="$(jq -r '[.[] | select(.state != "CONNECTED") | "\(.name // .id) (\(.state))"] | join(", ")' <<<"$body")"
       [ -z "$down" ] || { echo "not connected: $down"; exit 1; }
       echo "$total/$total connected"
     '';

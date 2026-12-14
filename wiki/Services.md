@@ -113,12 +113,12 @@ services.cala-vm-manager = {
 `services/cala-health/` runs one machine's checks for the [[homelab status dashboard|Services#homelab-status-dashboard]]. Enable it with `services.cala-health = { enable = true; machine = "<host|media|torrent|security>"; };` — the checks themselves live in `services/cala-health/checks/<machine>.nix` (a check is a bash body: exit 0 passes, the last line printed is the message shown on the dashboard).
 
 - `cala-health.timer` → `cala-health.service` (root, every minute, each check under a timeout) writes `/run/cala-health/status.json`.
-- `cala-health.socket` (tcp `homelabStatus.healthPort`, 9876; the firewall admits `ip.lab.monitor` only) → `cala-health-http@` (DynamicUser, one per request): `GET /status`, `GET /check/<name>` → 200 when passed and fresh, else 503. A result older than 5 minutes reads as **stale** (failed).
+- `cala-health-http.socket` (tcp `homelabStatus.healthPort`, 9876; the firewall admits `ip.lab.monitor` only) → `cala-health-http@` (DynamicUser, one per request): `GET /status`, `GET /check/<name>` → 200 when passed and fresh, else 503. A result older than 5 minutes reads as **stale** (failed).
 - On the box: `sudo cala-health` runs every check now and prints the results.
 
 ## `cala-nfs-guard` — services that need the NAS
 
-`services/nfs-guard/` replaces `RequiresMountsFor=` for services that must never run without their NFS paths (Plex would purge its library, the \*arr apps would back up to the local root): `services.cala-nfs-guard.services.<unit> = [paths]` adds `WantsMountsFor=`, a root `ExecStartPre` that starts the mount units and waits (~75 s), and `Restart=on-failure`. A NAS that comes up after the guest (normal after a power cut) no longer leaves the service "dependency failed" for good: it starts a minute or two after the NAS. Used by `plex`, `radarr`, `sonarr`, `prowlarr` and (on `/data`) `qbittorrent`.
+`services/nfs-guard/` replaces `RequiresMountsFor=` for services that must never run without their NFS paths (Plex would purge its library, the \*arr apps would back up to the local root): `services.cala-nfs-guard.services.<unit> = [paths]` adds `WantsMountsFor=` + `StopPropagatedFrom=` the mount units (stopping a mount still stops the service), a root `ExecStartPre` that starts the mount units and waits (~70 s), and `Restart=on-failure`. A NAS that comes up after the guest (normal after a power cut) no longer leaves the service "dependency failed" for good: it starts a minute or two after the NAS. Used by `plex`, `radarr`, `sonarr`, `prowlarr`, (on `/data`) `qbittorrent`, and every `calamoose.install.firstBootCommands` entry's `requiresMounts`, so a first-boot restore also retries within the same boot instead of letting its app come up empty first.
 
 ## Homelab status dashboard
 
@@ -141,7 +141,7 @@ Both names need a LAN DNS record pointing at `10.10.10.21`. Nothing in the dashb
   - host: guests running, secrets decrypted (YubiKey present at boot), the wildcard cert is real (not the placeholder) and ≥ 21 days, disk < 85 %, eno1/eno2 up;
   - media: Plex up, claimed with libraries, **remote access mapped** (Plex's own `/myplex/account` state), the Arc B50 render node, NFS mounts, daily backup < 36 h;
   - torrent: **VPN kill-switch** (default via wg0, `unreachable` fallback, no IPv6 path, forward filter present), WireGuard handshake < 5 min, **exit IP ≠ home IP**, **DNS only through the tunnel**, qBittorrent bound to wg0 and connected, **Plex reachable on the home IP from the Internet** (tested from inside the VPN), each \*arr app's own health, NFS mounts, backups;
-  - security: service up, every camera connected;
+  - security: service up, every camera connected (asked of the Protect console itself, not the camera wall's cached list);
   - every machine: no failed units.
 - *Traffic:* the host's `eno1`/`eno2` carry everything; each guest's `vm-<name>` link is a host interface whose rx/tx is that guest's download/upload. Glances (loopback, live) and vnStat (history) on the host, served to the monitor only on `http://10.10.10.15:9877`.
 

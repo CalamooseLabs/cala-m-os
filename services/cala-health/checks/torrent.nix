@@ -159,32 +159,41 @@ in {
 
   backups = {
     description = "qBittorrent and *arr backups on the NAS are recent";
-    script = common.allOf (map common.freshFileCheck [
-      {
-        dir = "/mnt/backups/qbittorrent";
-        pattern = "qbittorrent-backup-*.tar.gz";
-        maxHours = 36;
-        what = "qBittorrent";
-      }
-      {
-        dir = "/mnt/backups/radarr";
-        pattern = "*.zip";
-        maxHours = 8 * 24;
-        what = "Radarr";
-      }
-      {
-        dir = "/mnt/backups/sonarr";
-        pattern = "*.zip";
-        maxHours = 8 * 24;
-        what = "Sonarr";
-      }
-      {
-        dir = "/mnt/backups/prowlarr";
-        pattern = "*.zip";
-        maxHours = 8 * 24;
-        what = "Prowlarr";
-      }
-    ]);
+    script = common.allOf ([
+        # qbittorrent-backup writes nothing while the client holds no torrents (by
+        # design: no empty archive over the real ones), which is normal here.
+        ''
+          if ! find /var/lib/qbittorrent/qBittorrent/BT_backup -name '*.fastresume' 2>/dev/null | grep -q .; then
+            echo "qBittorrent: no torrents, nothing to back up"; exit 0
+          fi
+          ${common.freshFileCheck {
+            dir = "/mnt/backups/qbittorrent";
+            pattern = "qbittorrent-backup-*.tar.gz";
+            maxHours = 36;
+            what = "qBittorrent";
+          }}
+        ''
+      ]
+      ++ map common.freshFileCheck [
+        {
+          dir = "/mnt/backups/radarr";
+          pattern = "*.zip";
+          maxHours = 8 * 24;
+          what = "Radarr";
+        }
+        {
+          dir = "/mnt/backups/sonarr";
+          pattern = "*.zip";
+          maxHours = 8 * 24;
+          what = "Sonarr";
+        }
+        {
+          dir = "/mnt/backups/prowlarr";
+          pattern = "*.zip";
+          maxHours = 8 * 24;
+          what = "Prowlarr";
+        }
+      ]);
   };
 
   failed-units = common.failedUnits;

@@ -9,10 +9,12 @@
 # stack stayed down until somebody SSHed in.
 #
 # For each listed service this module replaces that with:
-#   - WantsMountsFor= the paths: ordered after the mounts, without failing with them;
+#   - WantsMountsFor= the paths: ordered after the mounts, without failing with them,
+#     and StopPropagatedFrom= their mount units (an explicit stop of a mount still
+#     stops the service, as Requires= did);
 #   - a root ExecStartPre (first in line, before the unit's own preStart) that mounts
-#     whatever is not mounted yet and waits up to ~75 s (inside the default 90 s start
-#     timeout), then fails if a path is still
+#     whatever is not mounted yet and waits up to ~70 s for all of them (inside the
+#     default 90 s start timeout), then fails if a path is still
 #     not a mountpoint -- so the service still never runs against an empty directory;
 #   - Restart=on-failure (the upstream units already set it) re-runs that check, so the
 #     service comes up by itself a minute or two after the NAS does. Each failed attempt
@@ -25,29 +27,32 @@
   config,
   lib,
   pkgs,
+  utils,
   ...
 }: let
   cfg = config.services.cala-nfs-guard;
 
+  mountUnit = p: "${utils.escapeSystemdPath p}.mount";
+
   guardScript = name: paths:
     pkgs.writeShellScript "nfs-guard-${name}" ''
       set -u
+      PATH=${lib.makeBinPath [pkgs.coreutils pkgs.util-linux config.systemd.package]}
       paths=(${lib.escapeShellArgs paths})
-      for attempt in $(${pkgs.coreutils}/bin/seq 1 5); do
+      # One deadline for all paths, well inside the default 90 s start timeout.
+      deadline=$((SECONDS + 70))
+      while :; do
         missing=()
         for p in "''${paths[@]}"; do
-          if ! ${pkgs.util-linux}/bin/mountpoint -q "$p"; then
-            # Start the fstab mount's own unit (systemd has the right mount helpers); a NAS
-            # that is down or a name that does not resolve yet just fails this attempt.
-            unit="$(${config.systemd.package}/bin/systemd-escape -p --suffix=mount "$p")"
-            ${pkgs.coreutils}/bin/timeout 10 ${config.systemd.package}/bin/systemctl start "$unit" 2>/dev/null || true
-            ${pkgs.util-linux}/bin/mountpoint -q "$p" || missing+=("$p")
-          fi
+          mountpoint -q "$p" && continue
+          missing+=("$p")
+          # Ask for the fstab mount's own unit (systemd has the right mount helpers);
+          # --no-block: a NAS that is down only fails this attempt, it never hangs it.
+          systemctl start --no-block "$(systemd-escape -p --suffix=mount "$p")" 2>/dev/null || true
         done
-        if [ "''${#missing[@]}" -eq 0 ]; then
-          exit 0
-        fi
-        [ "$attempt" -lt 5 ] && ${pkgs.coreutils}/bin/sleep 5
+        [ "''${#missing[@]}" -eq 0 ] && exit 0
+        [ "$SECONDS" -ge "$deadline" ] && break
+        sleep 5
       done
       echo "nfs-guard: ${name}: not mounted yet: ''${missing[*]} (NAS down or late?); retrying via Restart=" >&2
       exit 1
@@ -65,7 +70,12 @@ in {
 
   config.systemd.services =
     lib.mapAttrs (name: paths: {
-      unitConfig.WantsMountsFor = paths;
+      unitConfig = {
+        WantsMountsFor = paths;
+        # Keep what Requires= gave: stopping or restarting a mount unit stops the
+        # service too, so it never keeps running on an emptied mountpoint.
+        StopPropagatedFrom = map mountUnit paths;
+      };
       serviceConfig = {
         # "+": runs as root outside the unit's sandbox, so it can mount; mkBefore puts it
         # ahead of the unit's own preStart (qBittorrent's preStart mkdirs the download

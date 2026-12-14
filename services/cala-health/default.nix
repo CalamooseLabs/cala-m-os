@@ -8,7 +8,7 @@
 #   cala-health.timer (every minute) -> cala-health.service (root) runs every check
 #     from ./checks/<machine>.nix, each under a timeout, and writes
 #     /run/cala-health/status.json.
-#   cala-health.socket (tcp healthPort, monitor's address only) -> cala-health-http@
+#   cala-health-http.socket (tcp healthPort, monitor's address only) -> cala-health-http@
 #     (an unprivileged one-shot per connection) answers:
 #       GET /                -> every check, with its age
 #       GET /check/<name>    -> one check; HTTP 200 when it passed and is fresh, else 503
@@ -174,7 +174,9 @@ in {
       };
     };
 
-    systemd.sockets.cala-health = {
+    # Accept=yes: each connection runs <socket name>@<n>.service, so the socket's name
+    # must match the template's (cala-health-http@).
+    systemd.sockets.cala-health-http = {
       description = "Homelab dashboard health endpoint";
       wantedBy = ["sockets.target"];
       socketConfig = {

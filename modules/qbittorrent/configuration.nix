@@ -232,7 +232,7 @@ in {
           ${pkgs.iptables}/bin/iptables -D FORWARD -i veth-host -j ACCEPT 2>/dev/null || true
           ${pkgs.iptables}/bin/iptables -D FORWARD -o veth-host -j ACCEPT 2>/dev/null || true
           rm -f /tmp/wg0.conf
-          rm -rf /run/qbt-vpn/wg.*
+          rm -rf /run/qbt-vpn/wg.* /run/qbt-vpn/source.conf
         '';
       in {
         Type = "oneshot";
@@ -248,10 +248,15 @@ in {
           umask 077
           IP=${pkgs.iproute2}/bin/ip
           IPT=${pkgs.iptables}/bin/iptables
-          CONF=${cfg.wireguardConfigFile}
 
           echo "=== Starting WireGuard namespace setup (fail-closed) ==="
           ${cleanup}
+
+          # A copy without carriage returns (a config saved with Windows line
+          # endings must not fail the parsing below; wg-quick itself tolerates it).
+          # Made after the cleanup above, which removes leftovers of a failed run.
+          CONF=/run/qbt-vpn/source.conf
+          ${pkgs.coreutils}/bin/tr -d '\r' < ${cfg.wireguardConfigFile} > "$CONF"
 
           # **Read the endpoint and the in-tunnel DNS from the config**
           ENDPOINT_LINE="$(${pkgs.gnugrep}/bin/grep -m1 '^[[:space:]]*Endpoint' "$CONF" || true)"
@@ -311,6 +316,7 @@ in {
             echo ""
             ${pkgs.gnused}/bin/sed -n '/^\[Peer\]/,$p' "$CONF"
           } > "$TEMP_CONFIG"
+          rm -f "$CONF"
 
           echo "Starting WireGuard with wg-quick..."
           $IP netns exec vpn-qbt ${pkgs.wireguard-tools}/bin/wg-quick up "$TEMP_CONFIG"
@@ -340,7 +346,10 @@ in {
       };
     };
 
-    # `ip netns exec vpn-qbt <cmd>` (diagnostics) resolves through the tunnel too.
+    # `ip netns exec vpn-qbt <cmd>` reads this resolv.conf, but glibc still asks nscd
+    # first (its socket is not network-namespaced), i.e. the guest's resolver: such
+    # diagnostics' CONNECTIONS use wg0, their name lookups do not. To resolve exactly
+    # like qBittorrent: nsenter -t $(systemctl show -p MainPID --value qbittorrent) -m -n <cmd>
     environment.etc."netns/vpn-qbt/resolv.conf".source = "/run/qbt-vpn/resolv.conf";
 
     # **Password setup service**

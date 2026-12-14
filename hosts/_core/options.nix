@@ -62,17 +62,13 @@
     wants = ["network-online.target"];
     after = ["network-online.target"] ++ c.after;
     before = c.before;
-    unitConfig =
-      {
-        ConditionPathExists = "!${stamp}";
-        # Bound the in-boot retries below: at most 10 attempts per hour, then
-        # the unit stays failed until the next boot (where it runs again).
-        StartLimitIntervalSec = "1h";
-        StartLimitBurst = 10;
-      }
-      // lib.optionalAttrs (c.requiresMounts != []) {
-        RequiresMountsFor = c.requiresMounts;
-      };
+    unitConfig = {
+      ConditionPathExists = "!${stamp}";
+      # Bound the in-boot retries below: at most 10 attempts per hour, then
+      # the unit stays failed until the next boot (where it runs again).
+      StartLimitIntervalSec = "1h";
+      StartLimitBurst = 10;
+    };
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
@@ -91,6 +87,9 @@
     path = [config.system.path];
   };
 in {
+  # services.cala-nfs-guard: first-boot restores wait for their NAS shares through it.
+  imports = [../../services/nfs-guard];
+
   options.calamoose.enableSecrets = lib.mkOption {
     # Tri-state, backward-compatible:
     #   false            -> no secrets loaded
@@ -252,7 +251,7 @@ in {
           type = lib.types.listOf lib.types.str;
           default = [];
           example = ["/mnt/backup"];
-          description = "Mount points the unit waits for (RequiresMountsFor) — e.g. the NAS backup share the restore reads.";
+          description = "Mount points the unit waits for (services/nfs-guard: never runs without them, retries until they are there) — e.g. the NAS backup share the restore reads.";
         };
         after = lib.mkOption {
           type = lib.types.listOf lib.types.str;
@@ -409,6 +408,12 @@ in {
     lib.mapAttrs'
     (name: c: lib.nameValuePair "cala-firstboot-${name}" (mkFirstBootUnit name c))
     fbc;
+  # A restore whose share is late (NAS booting after the guest) retries in the same
+  # boot instead of failing on a dependency (which Restart= never retries) while
+  # its app -- guarded the same way -- comes up empty once the NAS is back.
+  config.services.cala-nfs-guard.services =
+    lib.mapAttrs' (name: c: lib.nameValuePair "cala-firstboot-${name}" c.requiresMounts)
+    (lib.filterAttrs (_: c: c.requiresMounts != []) fbc);
 
   # Disk-wipe safety net. The whole "disko can never touch the data drive" story
   # rests on two invariants; enforce them at eval time so a future foot-gun edit

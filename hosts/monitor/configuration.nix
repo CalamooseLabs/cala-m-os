@@ -78,8 +78,9 @@
       group = m.group;
       url = "http://${m.address}:${toString status.healthPort}/check/${name}";
       interval = "1m";
-      conditions = ["[STATUS] == 200" "[BODY].result == OK"];
-      # Show the detail (exit IP, mapping state, ...) even while it passes.
+      # The last condition always holds; it is there so Gatus shows the check's
+      # message (exit IP, mapping state, ...) next to a passing result too.
+      conditions = ["[STATUS] == 200" "[BODY].result == OK" "[BODY].message == pat(*)"];
       ui.resolve-successful-conditions = true;
     }) (checksOf m.key))
   machines;

@@ -41,7 +41,7 @@
     ${lib.concatStrings (lib.mapAttrsToList (name: vm: ''
         install -d -m 0751 ${scopedDir} ${scopedDir}/${name}
         if [ -d /run/agenix/ ]; then
-          ${pkgs.rsync}/bin/rsync -a --delete ${lib.concatMapStringsSep " " (f: lib.escapeShellArg "--include=/${f}") vm.secrets} --exclude='*' /run/agenix/ ${scopedDir}/${name}/
+          ${pkgs.rsync}/bin/rsync -a --delete --delete-excluded ${lib.concatMapStringsSep " " (f: lib.escapeShellArg "--include=/${f}") vm.secrets} --exclude='*' /run/agenix/ ${scopedDir}/${name}/
         fi
       '')
       scopedVms)}
