@@ -10,7 +10,9 @@
 # services.mailroom-proxy; its option reference is nix/proxy-module in that
 # repository). This file is the site's part: the public name and the upstream
 # address from settings.nix, this end of the tunnel, Caddy's account e-mail,
-# and a check of the Caddyfile at build time.
+# the sites for every other name, the firewall's cap on the connections one
+# address holds to Caddy, and two checks at build time (the Caddyfile, the
+# cap).
 #
 # ── What runs here ──────────────────────────────────────────────────────────
 #   caddy.service             ends https for broadcastProxy.domain (the
@@ -30,7 +32,10 @@
 #                             its fence (modules/mailroom-tunnel, role "proxy").
 #
 # ── The path of a request ───────────────────────────────────────────────────
-#   1. Caddy takes the connection and hands each request on over
+#   1. The firewall lets one address hold 64 connections to Caddy's two
+#      ports at a time and resets what comes beyond that (below, "One
+#      address, 64 connections": why, and what it does not stop).
+#      Caddy takes the connection and hands each request on over
 #      /run/mailroom-proxy/http.sock. The socket is 0660 with the group
 #      mailroom-proxy, and Caddy's user is in that group: no other user on
 #      this box, and nothing on the network, can talk to the daemon and claim
@@ -157,6 +162,69 @@
   # read, and `config.calamoose ? …` here would be infinite recursion
   # (modules/mailroom guards its end the same way).
   hasTunnel = options.calamoose ? mailroomTunnel;
+
+  # ---- The cap on connections per address ------------------------------------
+  # The words of the firewall rule that lets one address hold only so many
+  # connections to Caddy ("One address, 64 connections" below has the reasons
+  # and the limits). They are data here because two things are made from
+  # them, the firewall's commands and the build-time check of those commands,
+  # and the two must not drift apart.
+  #
+  # Caddy's two ports: what the mailroom module opens for it (its
+  # openFirewall, left on below).
+  capPorts = [80 443];
+  # The most connections one address holds to those ports, both together.
+  capConnections = 64;
+  # What "one address" is, as a prefix length: an IPv4 address by itself, and
+  # for IPv6 a /64, which is what one subscriber's network is given.
+  capMask = {
+    iptables = 32;
+    ip6tables = 64;
+  };
+  # ip6tables only where the host has IPv6 at all, as in nixpkgs' firewall.
+  capFamilies = ["iptables"] ++ lib.optional config.networking.enableIPv6 "ip6tables";
+  # The rule, as iptables' words after the chain: the SYN of a new connection
+  # to one of the ports, from an address that has more than capConnections
+  # open, is answered with a TCP reset. `connlimit` stands last on purpose:
+  # only a packet that got past the words before it is counted.
+  capRule = ipt: [
+    "-p"
+    "tcp"
+    "-m"
+    "multiport"
+    "--dports"
+    (lib.concatMapStringsSep "," toString capPorts)
+    "--syn"
+    "-m"
+    "connlimit"
+    "--connlimit-above"
+    (toString capConnections)
+    "--connlimit-mask"
+    (toString capMask.${ipt})
+    "-j"
+    "REJECT"
+    "--reject-with"
+    "tcp-reset"
+  ];
+  # The command that puts the rule FIRST into the firewall's chain.
+  capCommand = ipt: "${ipt} -w -I nixos-fw 1 ${lib.escapeShellArgs (capRule ipt)}";
+  capPortsText = lib.concatMapStringsSep " and " toString capPorts;
+  capCommands =
+    ''
+      # ---- mailroom-proxy: one address holds at most ${toString capConnections} connections to tcp ${capPortsText} (modules/mailroom-proxy) ----
+    ''
+    + lib.concatMapStrings (ipt: ''
+      ${capCommand ipt} ||
+        echo "mailroom-proxy: ${ipt} refused the cap on connections to tcp ${capPortsText}: one address can hold any number of them until a firewall reload succeeds" >&2
+    '')
+    capFamilies;
+
+  # The cap is an iptables rule in nixpkgs' iptables firewall.
+  iptablesFirewall = config.networking.firewall.enable && config.networking.firewall.backend == "iptables";
+  # The script firewall.service runs at its start, the file the box will run:
+  # the check reads the cap's commands in it. nixpkgs writes ExecStart as
+  # "@<script> firewall-start".
+  firewallStart = lib.removePrefix "@" (lib.head (lib.splitString " " config.systemd.services.firewall.serviceConfig.ExecStart));
 in {
   imports = [inputs.mailroom.nixosModules.proxy];
 
@@ -335,5 +403,136 @@ in {
           '')
       ];
     })
+
+    {
+      # ---- One address, 64 connections ---------------------------------------
+      # The firewall counts the connections each address has open to Caddy's
+      # two ports, 80 and 443 together, and answers the SYN of a 65th with a
+      # TCP reset. One address is an IPv4 address, or an IPv6 /64.
+      #
+      # Why. Nothing else on this box bounds them. A connection costs Caddy
+      # memory for as long as its client keeps it, and the one that costs
+      # most is a request whose body stops arriving: Caddy holds it until the
+      # client goes (the daemon keeps none of them, and its answer does not
+      # free Caddy's side; of 500 held for 400 s none was closed), at about
+      # 110 kB each.
+      # Measured with Caddy 2.11.4, the pinned one, on this host's Caddyfile
+      # and behind this host's firewall, from ONE address and without an
+      # account: 5000 such requests took Caddy from 52 MB to 616 MB. This box
+      # has 1 GB. With the rule the same address got 64 of them and 4936
+      # resets, Caddy stood at 59 MB, and the sign-in page answered another
+      # address as before.
+      #
+      # Why 64. The gateway lets one address have 56 requests in progress, 48
+      # signed in and 8 not (its limits.connectionsPerAddress and
+      # limits.anonymousPerAddress). Over HTTP/1.1 each of those is a
+      # connection of its own; a browser on HTTP/2 carries them in one or two.
+      # So the count is above what the gateway itself gives one address, the
+      # people of a household or an office behind it included, and whoever is
+      # slowed down meets the gateway's limits, with their pages and their
+      # log records, before this one. A browser that does meet it gets no
+      # page: it says that the connection was refused.
+      #
+      # How it is built. One rule per family, inserted as the FIRST rule of
+      # nixos-fw: networking.firewall.extraCommands run after the chain's
+      # accepts for the open ports, and a rule appended there is never asked
+      # (measured: 100 of 100 connected). It matches the SYN of a new
+      # connection to the two ports and nothing else. `connlimit` keeps, per
+      # source address, the connections that came past the rule and are still
+      # in the kernel's connection table, closed ones left out. A place is
+      # free again soon after its connection has ended, not in the same
+      # instant (measured: of 64 closed at once, 9 places were back for a
+      # burst that followed at once, all 64 one second later). A burst of
+      # refused SYNs leaves nothing behind (30000 within half a second from
+      # an address at its 64: another address connected right after, and
+      # the first had its 64 again once it had closed them). That the rule
+      # stands before the chain's accept for loopback means connections from
+      # this box to its own Caddy are counted like any other.
+      # nixpkgs builds nixos-fw from nothing at every start and reload of the
+      # firewall, so the insert cannot pile up (two reloads: one rule), and
+      # there is nothing to undo in extraStopCommands. The rule is not in a
+      # chain of its own that outlives the firewall, as the tunnel's fence is
+      # (modules/mailroom-tunnel): with the firewall stopped every port of
+      # this box is open, and a cap on two of them holds nothing then.
+      # A rule that iptables or the kernel refuses must not end the firewall's
+      # script: it runs under `bash -e`, and one that stops here never hooks
+      # nixos-fw into INPUT, which is an open host. So a refusal is one line
+      # on the unit's log ("refused the cap", journalctl -u firewall) and a
+      # firewall that starts without the cap; the check below is there so
+      # that this is not first seen on the box. To look:
+      #
+      #     sudo iptables -vnL nixos-fw 1     the rule, and the SYNs it has
+      #     sudo ip6tables -vnL nixos-fw 1    refused since the firewall last
+      #                                       started or reloaded
+      #
+      # What it does not do.
+      #   - Many addresses. Each one has its 64, about 7 MB of Caddy's memory
+      #     at the worst: a flood from a hundred addresses fills this box as
+      #     before. So does ONE network over IPv6 when its prefix is shorter
+      #     than a /64, with 64 connections for every /64 in it (a /48 has
+      #     65536 of those). Nothing on this box stops either.
+      #   - A forged source address. A connection is counted from its first
+      #     packet. Whoever can send packets under an operator's address, and
+      #     knows that address, uses up its 64 with handshakes that are never
+      #     finished, each good for about a minute (measured), and the
+      #     operator is refused for as long as they keep coming. The dashboard
+      #     on the LAN is not behind this box.
+      #   - Connections that were open when the firewall started or was
+      #     reloaded (a switch that changes it reloads it): the count begins
+      #     again with the rule.
+      #   - The other open ports, sshd's and WireGuard's, are not under it.
+      # No twin for nftables is written: this host's firewall is the iptables
+      # one, and the assertion below stops a configuration that changes that,
+      # with what the rule needs there.
+      assertions = [
+        {
+          assertion = iptablesFirewall;
+          message = "modules/mailroom-proxy: the cap on connections per address to tcp ${capPortsText} (\"One address, ${toString capConnections} connections\" in that file) is a rule in nixpkgs' iptables firewall, and this configuration does not run that firewall (networking.firewall.enable, networking.nftables.enable). Without the cap one address can fill Caddy's memory on a 1 GB box. Write the rule for the firewall in use there before changing the backend: with nftables it needs a table of its own with a chain ahead of the firewall's, as modules/mailroom-tunnel has (networking.firewall.extraInputRules come after the accepts for the open ports and refuse nothing).";
+        }
+      ];
+      networking.firewall.extraCommands = lib.mkIf iptablesFirewall capCommands;
+
+      # The cap ("One address, 64 connections" above) fails quietly on the
+      # box: a rule that is not there, or that iptables does not take, is a
+      # firewall that starts all the same, and at most one line in a log.
+      # So it is looked at here, at build time, in two steps per family.
+      # The first reads the script firewall.service will run and wants the
+      # cap's command in it, word for word. That fails when a definition
+      # in this flake replaces networking.firewall.extraCommands
+      # (lib.mkForce), or when the line that adds the command goes from
+      # this file. The second has the firewall's own iptables read the
+      # rule's words (`iptables-translate` parses a rule and prints it for
+      # nftables; it asks no kernel, so it runs in the sandbox): a
+      # misspelled match, option or reject type fails here.
+      # What neither step sees is the kernel: whether it has the match
+      # (xt_connlimit) and counts as the comment above says. That was
+      # tried by hand and is not repeated at every build: the script this
+      # host builds, in a network namespace, and the same commands under
+      # nixpkgs' firewall.service in a NixOS VM on this nixpkgs' kernel.
+      system.checks = lib.optional iptablesFirewall (pkgs.runCommand "mailroom-proxy-connection-cap" {} (
+        ''
+          script=${firewallStart}
+          if ! [ -f "$script" ]; then
+            echo "mailroom-proxy: the firewall's start script is not at $script (read from systemd.services.firewall.serviceConfig.ExecStart: modules/mailroom-proxy, firewallStart)" >&2
+            exit 1
+          fi
+        ''
+        + lib.concatMapStrings (ipt: ''
+          if ! grep -qxF -- ${lib.escapeShellArg "${capCommand ipt} ||"} "$script"; then
+            echo "mailroom-proxy: the firewall this configuration builds does not run the ${ipt} rule that caps the connections one address holds to tcp ${capPortsText} (modules/mailroom-proxy, \"One address, ${toString capConnections} connections\"); it is to run:" >&2
+            echo ${lib.escapeShellArg "  ${capCommand ipt}"} >&2
+            exit 1
+          fi
+          if ! ${config.networking.firewall.package}/bin/${ipt}-translate -I nixos-fw 1 ${lib.escapeShellArgs (capRule ipt)} > /dev/null; then
+            echo "mailroom-proxy: ${ipt} does not take the words of the rule that caps the connections one address holds to tcp ${capPortsText} (modules/mailroom-proxy, capRule): on the box the firewall would start without the cap" >&2
+            exit 1
+          fi
+        '')
+        capFamilies
+        + ''
+          touch "$out"
+        ''
+      ));
+    }
   ];
 }

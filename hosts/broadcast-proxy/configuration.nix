@@ -95,7 +95,8 @@
 #        udp 51820   WireGuard: broadcast dials in, from an address that
 #                    changes (a home line), so the source cannot be narrowed
 #      Not udp 443: HTTP/3 is off on this box. That is also all the box's own
-#      firewall opens.
+#      firewall opens. On tcp 80 and 443 it lets one address hold 64
+#      connections at a time and no more ("Day to day").
 #   4. Rescale the powered-off server UP for the install: "CPU and RAM only"
 #      to a CPX with 4 GB or more (this leaves the disk at 20 GB, so it can
 #      scale back down). The installer of step 5 runs from RAM, and 1 GB
@@ -135,7 +136,11 @@
 #      ipv6Address, deploy, confirm `curl -6 https://ifconfig.co` from the
 #      box, and only THEN publish an AAAA record: Let's Encrypt validates
 #      over IPv6 first, so an AAAA record without working IPv6 breaks the
-#      certificate. The tunnel is IPv4 only either way.
+#      certificate. The tunnel is IPv4 only either way. Over IPv6 the
+#      firewall's cap on connections ("Day to day") counts a /64 as one
+#      address, so a sender whose network is larger than that has 64
+#      connections for every /64 in it, which no single IPv4 sender has:
+#      publish an AAAA record when somebody needs one, not before.
 #
 # ── Bring-up: the tunnel, the credential, the first account ─────────────────
 # In this order. Until step 2 is done the tunnel has no peer (the interface
@@ -206,6 +211,11 @@
 #          (the first account is one). An account that is not an admin has no
 #          link to it, and /desktop/ answers it 403 "the OBS desktop is
 #          offered through the proxy to admin accounts only".
+#        - The firewall's cap on connections, on this box:
+#          `sudo iptables -S nixos-fw 1` and `sudo ip6tables -S nixos-fw 1`
+#          each print a rule with "connlimit-above 64", and
+#          `journalctl -b -u firewall` has no line "refused the cap" ("Day
+#          to day" says what the rule is for).
 #        - The guard: from a browser that has never signed in (a private
 #          window), a wrong password five times within 15 minutes locks that
 #          address out of signing in for one minute: the page says so,
@@ -290,6 +300,38 @@
 # again every 5 seconds; signing in still works. `sudo mailroom-proxy status`
 # and `sudo wg show wg-mailroom` on this box say which end it is. broadcast,
 # a running show and the dashboard on the LAN carry on without this box.
+#
+# One address holds at most 64 connections to tcp 80 and 443 together (an
+# IPv4 address; over IPv6 a /64 counts as one). The firewall answers the SYN
+# of a 65th with a reset: that connection is refused, and the browser shows
+# an error page of its own, none of the gateway's. The rule is there because
+# a connection costs Caddy memory for as long as its client keeps it, up to
+# about 110 kB, and nothing else on this box bounds them: without it ONE
+# sender, with no account, took Caddy from 52 MB to 616 MB with 5000 of
+# them, and this box has 1 GB (modules/mailroom-proxy, "One address, 64
+# connections": the measurements, how the rule is built, its limits). People
+# do not get near it: the gateway itself gives one address 56 requests at a
+# time.
+#   sudo iptables -vnL nixos-fw 1     the rule, and the SYNs it has refused
+#                                     since the firewall last started or
+#                                     reloaded (ip6tables: the same for IPv6)
+#   ss -Htn state established '( sport = :443 or sport = :80 )' |
+#     awk '{print $4}' | sed 's/:[0-9]*$//' | sort | uniq -c | sort -rn | head
+#                                     who holds connections right now: the
+#                                     count per address
+# What it does not stop: many senders at once (each address has its 64, and
+# a hundred of them fill the box as before), one IPv6 network that is larger
+# than a /64, and somebody who sends packets under an operator's address to
+# use up that address's 64. Nothing on this box does.
+# A Caddy that was killed (what the kernel does to a process when the memory
+# is full) is started again by its unit after 5 s, ten starts within four
+# hours at most: that is nixpkgs' start limit for Caddy. After that the site
+# stays down, `systemctl status caddy` says "start-limit-hit", and a plain
+# start or restart is refused (measured in a VM, on a unit with Caddy's
+# restart settings and a limit of three) until
+#   sudo systemctl reset-failed caddy && sudo systemctl start caddy
+# Nobody is signed out by a Caddy that goes away: the sessions are the
+# daemon's.
 #
 # ── Rotating ────────────────────────────────────────────────────────────────
 #   The upstream token (when this box may have been read by someone, or an
