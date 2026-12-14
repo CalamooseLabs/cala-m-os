@@ -67,9 +67,10 @@
 #
 # What the fence does not do. Root on the proxy can take the proxy's own rules
 # away, and holds the upstream token anyway: a proxy that is taken over as root
-# is a full operator of the stream (the proxy host's header says so). What
-# still holds then is broadcast's side: the proxy reaches the dashboard and
-# nothing else on that box or behind it.
+# is a full operator of the stream, with what an admin account of the proxy
+# has on top: the plugins and the OBS desktop (the proxy host's header,
+# "Trust", says what those reach). What still holds then is broadcast's side:
+# the proxy reaches the dashboard and nothing else on that box or behind it.
 #
 # ── Keys, and the two deploys ───────────────────────────────────────────────
 # Each box makes its own private key at the first start

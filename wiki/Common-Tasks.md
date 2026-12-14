@@ -158,10 +158,12 @@ Everything is `sudo mailroom-proxy …` on `broadcast-proxy`, over SSH (`ssh hub
 sudo mailroom-proxy user add <name>            # asks for the password twice (12 characters or more)
 sudo mailroom-proxy user add <name> --generate # makes the password and prints it once
 sudo mailroom-proxy user add <name> --totp     # also sets up an authenticator code (QR code, one current code to confirm)
-sudo mailroom-proxy user add <name> --admin    # an admin: sees everybody on the gateway's page, and may manage plugins on the dashboard
+sudo mailroom-proxy user add <name> --admin    # an admin: sees everybody on the gateway's page, and may manage plugins and open the OBS desktop on the dashboard
 ```
 
-The command ends with a device link, good once and for 10 minutes: opened in the person's browser it makes that browser a known one. An account is a **full operator of the stream**, admin or not (go live, end the show, scenes, destinations, the guests' keys, the OBS desktop); give one to people who would be handed the stream anyway. An admin adds two things: the gateway page's view of everybody's activity, sessions and locks, and managing plugins on the dashboard (`user admin <name> on|off` changes it; the first account is an admin whatever is asked). `user list` shows who has one, `user passwd <name>` sets a new password (and ends that account's sessions), `user disable <name>` shuts an account and ends its sessions (`enable` opens it, `del` removes it), `user device <name>` prints a new device link.
+The command ends with a device link, good once and for 10 minutes: opened in the person's browser it makes that browser a known one. An account is a **full operator of the stream**, admin or not (go live, end the show, scenes, destinations, the guests' keys); give one to people who would be handed the stream anyway. `user list` shows who has one, `user passwd <name>` sets a new password (and ends that account's sessions), `user disable <name>` shuts an account and ends its sessions (`enable` opens it, `del` removes it), `user device <name>` prints a new device link.
+
+An admin adds three things: the gateway page's view of everybody's activity, sessions and locks, managing plugins on the dashboard, and the OBS desktop (`user admin <name> on|off` changes it and ends that account's sessions; the first account is an admin whatever is asked). The desktop is an admin's because a script in OBS runs programs on `broadcast` as `mailroom-obs`, and those reach every service on its loopback, the plugins' own control endpoints among them: a plain account gets 403 for it ("the OBS desktop is offered through the proxy to admin accounts only") and no link, and `services.mailroom.api.proxyDesktop = false` on `broadcast` takes it from admins too. So make an admin only of somebody who is trusted with every service on that box.
 
 **Unlock an address.** Five wrong passwords within 15 minutes lock an address out of signing in for one minute, and every further lock within 24 hours lasts twice as long, up to an hour:
 
@@ -171,12 +173,16 @@ sudo mailroom-proxy unlock <address|name>    # lifts one lock (--all: every one)
 sudo mailroom-proxy user device <name>       # or: a one-time link that gets the person in during a lock
 ```
 
+An unlock also forgets what made the lock longer: the next lock of that address or name is a first one again, for somebody who is guessing too. The device link lets one person in and leaves the locks as they are.
+
 **See and end sessions.**
 
 ```bash
 sudo mailroom-proxy sessions [<name>]        # who is signed in, from where, with each session's ID
 sudo mailroom-proxy revoke --id <ID>         # ends one session at once (revoke <name>: all of one account; revoke --all: everybody)
 ```
+
+While the disk is full (`status` shows "cannot be written"), `revoke` and `unlock` change the running daemon only: after their usual line they print "not saved: …" and end with exit status 5. Make room and do not restart ([above](#deploy-the-broadcast-proxy)).
 
 **Read the log.**
 

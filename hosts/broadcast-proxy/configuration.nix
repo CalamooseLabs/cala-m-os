@@ -28,19 +28,28 @@
 #   - An account here is a FULL OPERATOR of the stream. mailroomd knows no
 #     roles for it: whoever signs in goes live and ends the show, changes
 #     scenes and destinations, reads the guests' keys and the obs-websocket
-#     password, starts and stops plugins, and opens the OBS desktop, which is
-#     a mouse and a keyboard in OBS on broadcast (its scripts and file dialogs
-#     included). Only managing plugins (install, update, remove, settings and
-#     secrets) takes an account that is an admin here. Give an account to
-#     people who would be handed the stream anyway.
-#   - Root on this box is as much: it holds the upstream token and can make
-#     accounts. So is the Hetzner account: its web console lands in a shell as
-#     hub (below, "Headless"), and Rescue mounts the disk. Keep a second
-#     factor on that account.
+#     password, and starts and stops plugins. Give an account to people who
+#     would be handed the stream anyway.
+#   - An account that is an ADMIN here can do more on broadcast than run the
+#     stream. Two things on the dashboard take one: managing plugins (install,
+#     update, remove, settings and secrets) and the OBS desktop, which is a
+#     mouse and a keyboard in OBS on broadcast (its scripts and file dialogs
+#     included). A script in OBS runs programs as mailroom-obs, and those
+#     reach every service on broadcast's loopback, the plugins' own control
+#     endpoints among them: that is why a plain account gets 403 for the
+#     desktop and no link to it. Make an admin only of somebody who is trusted
+#     with every service on that box. services.mailroom.api.proxyDesktop =
+#     false on broadcast takes the desktop from the admins too.
+#   - Root on this box is as much as an admin: it holds the upstream token and
+#     makes accounts, admins among them. So is the Hetzner account: its web
+#     console lands in a shell as hub (below, "Headless"), and Rescue mounts
+#     the disk. Keep a second factor on that account.
 #   - What still holds when this box is taken over: broadcast's side of the
 #     tunnel. This box reaches tcp 8740 there, the dashboard, and nothing else
-#     on broadcast or behind it. What to do then, in order, is "When this box
-#     may be taken over" below.
+#     on broadcast or behind it. On the dashboard it then acts as an admin
+#     does, so the bullet on admins says what that reaches (nothing through
+#     the OBS desktop once api.proxyDesktop is false on broadcast). What to
+#     do then, in order, is "When this box may be taken over" below.
 #   - This box holds no secret of this repository: no Proton PAT, no GitHub
 #     token, no agenix identity (enableSecrets = false). What it holds is
 #     made on it (the accounts, sessions and logs, the tunnel key) or copied
@@ -174,7 +183,8 @@
 #      shows a QR code and wants one current code before anything is saved.
 #      The first account is an admin whatever is asked: an admin sees, on the
 #      gateway's page, the activity, sessions and locks of everybody, and may
-#      manage plugins on the dashboard. The command ends with a device link,
+#      manage plugins and open the OBS desktop on the dashboard ("Trust"
+#      above says what that hands over). The command ends with a device link,
 #      good once and for 10 minutes: opened in the person's browser it makes
 #      that browser a known one, which is what gets them in while somebody
 #      else is guessing at their name.
@@ -188,14 +198,19 @@
 #          thing changed on the dashboard within about a minute. The same
 #          from here: `sudo mailroom-proxy log`. broadcast's own activity log
 #          names the account too.
-#        - The OBS desktop opens from the dashboard.
+#        - The OBS desktop opens from the dashboard, from an admin account
+#          (the first account is one). An account that is not an admin has no
+#          link to it, and /desktop/ answers it 403 "the OBS desktop is
+#          offered through the proxy to admin accounts only".
 #        - The guard: from a browser that has never signed in (a private
 #          window), a wrong password five times within 15 minutes locks that
 #          address out of signing in for one minute: the page says so,
 #          `sudo mailroom-proxy locks` lists it, and
 #          `sudo mailroom-proxy unlock <address>` lifts it. Every further
 #          lock of the address within 24 hours lasts twice as long, up to an
-#          hour. A browser that HAS signed in is counted by itself (five
+#          hour; an unlock forgets that history too, so the next lock after
+#          one is a first lock again, also for somebody who is guessing. A
+#          browser that HAS signed in is counted by itself (five
 #          wrong passwords lock that browser for a minute, 15 at most), so
 #          its owner still gets in while the address is locked.
 #
@@ -248,16 +263,19 @@
 # are valid again. Then make room first (`df -h /var/lib/mailroom-proxy`,
 # `du -sh /var/lib/mailroom-proxy/log`; the journal and the Nix store are the
 # usual large users of 20 GB) and do NOT restart or reboot; the daemon writes
-# again by itself within seconds. If it was restarted all the same, check
-# `sudo mailroom-proxy sessions` and revoke again what had been ended.
+# again by itself within seconds. While the disk is full, `revoke` and
+# `unlock` still work, in the running daemon only, and say so: after their
+# usual line they print "not saved: …" and end with exit status 5. If the
+# daemon was restarted all the same, check `sudo mailroom-proxy sessions` and
+# revoke again what had been ended.
 # mailroom's docs/PROXY.md, "When the disk is full" and "Troubleshooting".
 # While the daemon restarts, a request waits up to 5 s
 # in Caddy and then gets "The sign-in gateway is restarting"; what was open
 # as a stream (the OBS desktop, a download) is cut and opened again by hand.
 # A rebuild that changes Caddy's configuration or package restarts Caddy
-# (its admin API is off, so it cannot reload: modules/mailroom-proxy): the
-# site does not answer for the moment that takes, and streams are cut the
-# same way.
+# (the mailroom module turns Caddy's admin API off, and the reload that
+# needs it: modules/mailroom-proxy, "Caddy"): the site does not answer for
+# the moment that takes, and streams are cut the same way.
 # A session ends by itself after 12 hours without use (30 minutes when the
 # sign-in was ticked "Shared computer"), and a week after the sign-in: then
 # at the first ten minutes without a request, so not in the middle of a show,
@@ -313,8 +331,8 @@
 # <name>` shuts that and ends its sessions at once ("Day to day"). This is
 # for the box itself: a login nobody made, an account nobody added, files
 # that changed. Whoever holds the box holds the upstream token and the tunnel
-# key, and is a full operator of the stream ("Trust") until broadcast stops
-# listening to it. In this order:
+# key, and is as much as an admin account ("Trust": the stream, the plugins,
+# the OBS desktop) until broadcast stops listening to it. In this order:
 #   1. On broadcast, at once, on air too:
 #        ssh hub@10.2.10.2 sudo systemctl stop wireguard-wg-mailroom
 #      That takes the tunnel interface away on broadcast's side. From then on

@@ -60,8 +60,14 @@
 # their own (a password, and an authenticator code where the account has one)
 # and passes what they do on to this box. An account there is a full operator
 # of the stream: go live, end it, the scenes, the destinations, the guest
-# keys, the OBS desktop. Nobody is given the dashboard token for it, and the
-# token login on the LAN works as before.
+# keys. The OBS desktop takes an account that is an ADMIN there, like
+# managing plugins ("Plugins" below, "Who"): a script in OBS runs programs on
+# this box as mailroom-obs, and those reach every service on its loopback, the
+# plugins' own control endpoints among them. A plain account gets 403 for the
+# desktop and no link to it; services.mailroom.api.proxyDesktop = false
+# (modules/mailroom) would take it from the admins too. Nobody is given the
+# dashboard token for any of it, and the token login on the LAN works as
+# before, the desktop included.
 #
 # Between the two is a WireGuard tunnel (modules/mailroom-tunnel), which this
 # box dials: it is on DHCP behind the router, the router forwards nothing for
@@ -179,9 +185,9 @@
 #              nothing for a plugin that is installed.
 #   Who        With the dashboard token (the LAN): everything. Through the
 #              broadcast proxy every account may look, start, stop and restart
-#              a plugin; installing, updating, removing, deleting data,
-#              refreshing the list and saving settings or secrets take an
-#              account that is an ADMIN there.
+#              a plugin; installing, updating, rolling back, removing,
+#              deleting data, refreshing the list and saving settings or
+#              secrets take an account that is an ADMIN there.
 #   Ports      A plugin cannot open a port in the firewall. modules/mailroom
 #              opens the three that these plugins use ("Firewall" below).
 #   Trouble    mailroom's docs/PLUGINS.md is the full reference; its

@@ -76,11 +76,18 @@
 #
 #     ssh hub@<this box> sudo mailroom-ctl proxy-token | ssh hub@<proxy> sudo mailroom-proxy upstream-token
 #
-# An account of the proxy is a full operator: mailroomd knows no roles, so
-# whoever the proxy lets in goes live, ends the show, reads the guest keys and
-# opens the OBS desktop (services.mailroom.api.proxyDesktop = false takes the
-# desktop away from them). The LAN side is unchanged: the token login on
-# http://<host>:8740/ works as before, proxy or not.
+# An account of the proxy is a full operator: mailroomd knows no roles for the
+# stream, so whoever the proxy lets in goes live, ends the show and reads the
+# guest keys. Two things take an account that the proxy marks an ADMIN:
+# managing plugins (services.mailroom.plugins.proxyAdminOnly, mailroom's
+# default) and the OBS desktop. The desktop is the whole OBS window, and a
+# script in it runs programs as mailroom-obs, which reach every service on
+# this box's loopback, the plugins' own control endpoints among them: open to
+# every account it would get round the rule for plugins. A plain account gets
+# 403 for it and no link on the dashboard, and
+# services.mailroom.api.proxyDesktop = false takes it from the admins too.
+# The LAN side is unchanged: the token login on http://<host>:8740/ works as
+# before, the desktop included, proxy or not.
 #
 # ── Secrets made on the box ─────────────────────────────────────────────────
 # The ingest passwords and the dashboard token are in no vault:
@@ -771,10 +778,15 @@
   # last run of the adoption script for that service ended well. That is the
   # whole refusal. It is here and not in a Requires= on the adoption unit
   # because of what each leaves behind: a start that fails for a dependency
-  # leaves the plugin's unit "inactive", which is the state in which
-  # mailroomd starts an enabled plugin, a second later and for ever, with a
-  # card that reads "Starting" and no reason (measured with mailroomd's own
-  # reconciler: 60 starts in 60 s). A start that fails HERE makes the unit
+  # leaves the plugin's unit "inactive" and nothing in the plugin's own log.
+  # mailroomd waits 15 s for such a start to show, takes it as failed, and
+  # sends the next one 30 s later: one start every 45 s, under a card that
+  # reads "Stopped" with "cannot start: systemd took its start and the unit
+  # stayed inactive". That points at the unit's journal, not at the
+  # adoption, and the plugin is up to 45 s late once the cause is gone.
+  # (The mailroomd this was first measured with sent the start every second
+  # instead, 60 starts in 60 s, under a card that read "Starting" and gave
+  # no reason.) A start that fails HERE makes the unit
   # one that systemd restarts by itself (Restart=always in mailroom's
   # template, 2 s to 15 s apart), which mailroomd leaves alone and shows as
   # "Crashing" after three tries, with this line in the card's log.
@@ -1177,8 +1189,9 @@ in {
         token is generated on this box as secretsDir/proxy-token and printed
         by `mailroom-ctl proxy-token` for the one-time copy), and adds the
         public name to api.allowedHosts. An account of the proxy is then a
-        full operator of this host's stream. Access from the LAN with the
-        dashboard token is not changed by it.
+        full operator of this host's stream, and one that is an admin there
+        also manages plugins and opens the OBS desktop. Access from the LAN
+        with the dashboard token is not changed by it.
       '';
     };
     plugins.enable = lib.mkOption {
@@ -1707,9 +1720,11 @@ in {
     #     successful, run;
     #   - wanted and gated, not required. With Requires= a failed run fails
     #     the plugin's start as a dependency and leaves its unit
-    #     "inactive", and an enabled plugin whose unit is inactive is what
-    #     mailroomd starts, one second later, every second (adoptGate has
-    #     the numbers). A start that the gate refuses fails in the unit
+    #     "inactive": mailroomd then sends the plugin's start once every
+    #     45 s (15 s of waiting for it to show, 30 s of back-off), and the
+    #     card reads "Stopped", with a reason that does not name the
+    #     adoption (adoptGate has the details). A start that the gate
+    #     refuses fails in the unit
     #     itself, and mailroom's template restarts that by itself with a
     #     back-off of 2 s to 15 s: a state mailroomd leaves alone. The
     #     card reads "Starting", after three tries "Crashing" (a state
@@ -1736,11 +1751,13 @@ in {
     # the gate, under a systemd 260 manager with a stand-in for the plugin
     # (mailroom's restart settings and StateDirectory=) and one for
     # mailroomd's reconciler (start what is "inactive", look again a
-    # second later): a start of a plugin runs its unit, and no other
-    # service's, first and the plugin finds the copied data; a plugin's
-    # automatic restart after a crash and a switch that changed the units'
-    # text each run it again and leave a running plugin its process, and
-    # so do a stop and a restart of the adoption unit by hand; a plugin
+    # second later: mailroomd as it was then. It has since been given a
+    # wait of 15 s before it sends a start again, so it sends no more
+    # starts than the stand-in did): a start of a plugin runs its unit, and
+    # no other service's, first and the plugin finds the copied data; a
+    # plugin's automatic restart after a crash and a switch that changed the
+    # units' text each run it again and leave a running plugin its process,
+    # and so do a stop and a restart of the adoption unit by hand; a plugin
     # whose process dies right after every start, restarted by hand twice
     # in ten seconds, goes on being restarted as without the drop-in. A
     # second move with both sides changed, then Start: in 60 s two starts
