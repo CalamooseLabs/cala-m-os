@@ -18,8 +18,9 @@ A **user profile** is a directory under `users/` that declares which [[modules|M
 | `debugger` | The most comprehensive (~63 modules); used by `devbox` |
 | `gamer` | Gaming persona (also used by VM guests) |
 | `mixer` | A/V persona (defined but currently unused by any host) |
-| `server` | Headless server persona (`homelab`, `livedata`, `openreturn`, `quorumcall`, `media`, `torrent`, `vault`) |
-| `streamer` | Headless stream-box persona (`broadcast`): mailroom, multichat, chat-cards, cobblemon-overlay, plus btop, git and neovim for the SSH login (no `nh` / `rebuild-config`: rebuilds there are `sudo nixos-rebuild`) |
+| `server` | Headless server persona (`homelab`, `livedata`, `openreturn`, `quorumcall`, `media`, `torrent`, `security`, `vault`, `tci-cloud`, `tci-private`) |
+| `streamer` | Headless stream-box persona (`broadcast`): mailroom, multichat, chat-cards, cobblemon-overlay, plus btop, git and neovim for the SSH login (no `nh` / `rebuild-config`: rebuilds there are `sudo nixos-rebuild`). The host adds `nix-github-token` and `mailroom-tunnel` through `extra_user_modules` |
+| `webmaster` | Lean headless persona for the Internet-facing Hetzner boxes (`cala-web`, `broadcast-proxy`): agenix (for its options only; secrets are off on both), bash, btop, neovim, nh, openssh. No `yubikey` module and no `rebuild-config`: both boxes are deployed from devbox and have no `/etc/nixos` checkout. `broadcast-proxy` adds `mailroom-proxy` and `mailroom-tunnel` through `extra_user_modules` |
 | `developer` | Headless TTY dev persona (`ai`) |
 | `void` | Minimal persona (`ephemeral`) |
 
@@ -66,6 +67,17 @@ Key points:
 - **`isDefaultUser`** decides the username: `hub` if primary, else the directory name.
 
 Profiles with their own secrets (e.g. `debugger`) also `import ./secrets` inside `module`.
+
+### Modules a host adds to a profile
+
+A profile's `modules` list is the same on every host that uses it. What only one host needs is added by that host, in its `configuration.nix`:
+
+```nix
+# hosts/broadcast-proxy/configuration.nix
+extra_user_modules = {webmaster = ["mailroom-proxy" "mailroom-tunnel"];};
+```
+
+The names resolve to `modules/<name>/` like the profile's own, system and home half alike, for that host only. That is how two hosts share one profile and still differ: `cala-web` and `broadcast-proxy` both run `webmaster`, and only the second gets the sign-in gateway and the tunnel; `broadcast` adds `nix-github-token` and `mailroom-tunnel` to `streamer` the same way. See [[Configuration Hierarchy|Configuration-Hierarchy]].
 
 ---
 
@@ -124,6 +136,7 @@ This is where a profile adds groups, sudo, mounts, and host-network rules. Examp
 
 - **`hub`** — groups `wheel networkmanager personas`, NOPASSWD sudo, orders agenix after `basic.target`.
 - **`server`** — groups incl. `libvirtd kvm disk plugdev`, SSH `authorizedKeys.keyFiles` from `./public_keys/`.
+- **`webmaster`**: group `wheel`, the two YubiKey `sk-ssh-ed25519` public keys as `authorizedKeys.keyFiles`, and NOPASSWD sudo: a box without a secrets backend has no password to ask for, and a remote deploy (`nixos-rebuild --target-host … --sudo`) needs sudo without one.
 - **`debugger`** — hardware groups (`scanner lp input dialout render video`), NFS mount `/mnt/backups`, CIFS mount `/mnt/nkc` (creds from agenix `work_credentials`), opens TCP 8080/8000.
 
 ## Per-profile `home.nix`

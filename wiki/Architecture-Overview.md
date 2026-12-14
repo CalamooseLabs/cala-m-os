@@ -55,7 +55,7 @@ flowchart TD
 | `machines/workstations/<UUID>/` | Physical hardware: `hardware-configuration.nix`, `disko.nix`, GPU/CPU enablement, per-machine module overrides | [[Machines|Machines]] |
 | `machines/vms/<size>/` | MicroVM resource presets (X-Small → Large) | [[Machines|Machines]] |
 | `machines/modules/` | Hardware-enablement modules (GPU/CPU), imported by workstation configs | [[Machines|Machines]] |
-| `modules/<name>/` | Programs + their settings (system + home). ~89 modules. | [[Modules|Modules]] |
+| `modules/<name>/` | Programs + their settings (system + home). ~124 modules. | [[Modules|Modules]] |
 | `services/` | Idiomatic NixOS service modules: `cala-caddy`, `cala-certs`, `cala-vm-manager` | [[Services|Services]] |
 | `users/<profile>/` | Per-user module selections and settings | [[Users & Profiles|Users-and-Profiles]] |
 | `iso/` | Custom installer image + minimal first-pass config | [[ISO & Installer|ISO-Installer]] |
@@ -87,7 +87,7 @@ flowchart LR
 - **`machine_type`** (`Workstation` | `VM`) selects the hardware source and whether workstation-only settings (`non-vm.nix`: unfree, store auto-optimise, `/etc/nixos` permissions, NetworkManager) apply.
 - **`users_list` length** decides single- vs multi-user. With 2+ users, the `hub` switcher profile is auto-prepended and the [[persona switching system|User-Switching]] turns on.
 
-> All ten flake-wired hosts (plus the `iso` installer) are currently **single-user**. The multi-user machinery is fully implemented and ready, but no wired host triggers it today. See [[Hosts|Hosts]].
+> All fourteen flake-wired hosts (plus the `iso` installer) are currently **single-user**. The multi-user machinery is fully implemented and ready, but no wired host triggers it today. See [[Hosts|Hosts]].
 
 ---
 

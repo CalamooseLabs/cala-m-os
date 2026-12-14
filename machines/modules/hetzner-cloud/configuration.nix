@@ -128,8 +128,10 @@ in {
   };
 
   config = {
-    # One virtio NIC, no Wi-Fi, no VPNs: NetworkManager has nothing to manage
-    # and would fight networkd for the link. _core/non-vm.nix defaults it on.
+    # One virtio NIC, no Wi-Fi, no NetworkManager VPNs (broadcast-proxy's
+    # WireGuard link is a unit of its own, modules/mailroom-tunnel):
+    # NetworkManager has nothing to manage and would fight networkd for the
+    # link. _core/non-vm.nix defaults it on.
     # useNetworkd (not just systemd.network.enable) also retires the scripted
     # backend and dhcpcd, so a stray per-interface useDHCP can never start a
     # second DHCP client next to networkd.

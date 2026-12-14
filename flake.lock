@@ -25,16 +25,22 @@
     },
     "antlers": {
       "inputs": {
+        "chat-cards": [
+          "chatcards"
+        ],
+        "multichat": [
+          "multichat"
+        ],
         "nixpkgs": [
           "nixpkgs"
         ]
       },
       "locked": {
-        "lastModified": 1795146676,
-        "narHash": "sha256-bykCGLs4xgG3V3k7kpmU/B9c5KDQNOXzTgqy4P3WG54=",
+        "lastModified": 1796606855,
+        "narHash": "sha256-flSQm9HDP21Vuti/u2U11IUvKblpBoiXlW562trB1Qs=",
         "owner": "CalamooseLabs",
         "repo": "antlers",
-        "rev": "19b8496b045d423ed9d17239959b39264c21824a",
+        "rev": "366c6994dda797533091b4a52176cc29f3480ab2",
         "type": "github"
       },
       "original": {
@@ -851,11 +857,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1795257842,
-        "narHash": "sha256-eUZxPDEWFUE9imAZV9Pk/Vi/w2VbqAXiqQdytQ0TyPs=",
+        "lastModified": 1797249570,
+        "narHash": "sha256-OBWPEeqjoM6/Cy/FgWUrIjxrKIu64BatK4hqqhnsKF8=",
         "owner": "CalamooseLabs",
         "repo": "mailroom",
-        "rev": "dd260f2a17c5f25110a669ef8faf7323964d7af2",
+        "rev": "4ae271462a8fabafd7fddaee039da76ec302dc1b",
         "type": "github"
       },
       "original": {

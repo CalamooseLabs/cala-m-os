@@ -50,7 +50,7 @@ in {
 | `users_list` | List of **profile** names (e.g. `["debugger"]`, `["gamer"]`) |
 | `machine_type` | `"Workstation"` or `"VM"` |
 | `machine_uuid` | Hardware directory name under `machines/<type>/` |
-| `extra_user_modules` | Optional `{ profile = [moduleNames]; }` for per-host augmentation (all hosts pass `{}` today) |
+| `extra_user_modules` | Optional `{ profile = [moduleNames]; }` for per-host augmentation: modules this host adds to one of its profiles, for example `{webmaster = ["mailroom-proxy" "mailroom-tunnel"];}` on `broadcast-proxy` or `{streamer = ["nix-github-token" "mailroom-tunnel"];}` on `broadcast`. A host with nothing to add passes `{}` |
 
 ---
 

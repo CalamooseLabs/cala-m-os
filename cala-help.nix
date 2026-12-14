@@ -128,7 +128,7 @@ writeShellApplication {
       cmd "nix flake update <input> [<input>...]" "always by name"
       cmd "nix flake update nixpkgs-beta" "move only the beta pin"
       cmd "nix flake update nixpkgs" "graduate beta, then clear the calamoose.beta / modules.<name>.beta lists"
-      cmd "sudo nix flake update bookkeeper cobblemon-initiative" "private inputs: only root can read the GitHub token"
+      cmd "sudo nix flake update bookkeeper cobblemon-initiative mailroom" "private inputs: only root can read the GitHub token"
       cmd "nix flake metadata" "inputs and their locked revs"
       note "a bare 'nix flake update' moves nixpkgs AND nixpkgs-beta to the same rev, so beta stops riding ahead"
     }
@@ -167,9 +167,11 @@ writeShellApplication {
     topic_remote() {
       section "remote: deploy from here, microVM guests"
       cmd "nixos-rebuild switch --flake .#<host> --target-host hub@<ip> --sudo" "build here, activate there"
-      note "add --build-host hub@<ip> to build on the target instead (never on cala-web: 1 GB RAM)"
+      note "add --build-host hub@<ip> to build on the target instead (never on cala-web or broadcast-proxy: 1 GB RAM)"
       cmd "nix run github:nix-community/nixos-anywhere -- --flake .#<host> --target-host root@<ip>" "first install of a cloud box from Hetzner Rescue"
-      note "tci-cloud has a private input: run both as root (sudo --preserve-env=SSH_AUTH_SOCK); cala-web installs from the installer ISO instead, rescaled above 1 GB (header)"
+      note "tci-cloud and broadcast-proxy have a private input: run both as root (sudo --preserve-env=SSH_AUTH_SOCK)"
+      note "broadcast-proxy holds no token: built on devbox only, installed with --build-on local, rescaled above 1 GB (header)"
+      note "cala-web installs from the installer ISO instead, rescaled above 1 GB (header)"
       cmd "microvm -l" "on a VM host: guests and whether they are current"
       cmd "sudo systemctl restart microvm@<guest>" "restart one; journalctl -u microvm@<guest> -f for its console"
       cmd "ssh hub@<guest-ip>" "a shell in a guest"
