@@ -37,8 +37,8 @@ Nothing on the host's own disk needs backing up.
 1. **A recipient YubiKey.** The `yubiserver` key (serial `35229074`, identity `modules/agenix/identities/server.key`) must be plugged into the MS-02 for the first full boot and stay there. PIN/touch policy is *Never*, so decryption is unattended. Any other connected recipient (nano/dev/backup) also decrypts unattended — the `ageBin` wrapper only offers age the keys that are plugged in — except `protect-admin-password`/`protect-api-key`, which are not encrypted to `dev`. Keep `yubiserver` in the box.
 2. **The repo builds.** The ISO installs whatever `master` is at that moment. From any machine with the repo: `nix build .#checks.x86_64-linux.homelab` (evaluates host + all three guests).
 3. **Backups actually exist** on the NAS (see [Verifying the backup streams](#verifying-the-backup-streams-today)). The restores are only as good as the newest snapshot there.
-4. **NAS exports** `/mnt/Media Library` (and therefore `Backups/*`) to `10.10.10.11` (media) and `10.10.10.35` (torrent) with write access for the uids that write backups (see the backup contract below). The host itself never mounts the NAS.
-5. **Network.** `10.10.10.15` free for the host on `eno2`; DHCP reservations / nothing else on `.11`, `.20`, `.35`; `nas.calamos.family` resolvable from the lab VLAN; the Cloudflare API token in `cloudflare-token.age` still valid for `calamooselabs.com`.
+4. **NAS exports** `/mnt/Media Library` (and therefore `Backups/*`) to `10.10.10.10` (media) and `10.10.10.35` (torrent) with write access for the uids that write backups (see the backup contract below). The host itself never mounts the NAS.
+5. **Network.** `10.10.10.15` free for the host on `eno2`; DHCP reservations / nothing else on `.10`, `.20`, `.21`, `.35`; `nas.calamos.family` resolvable from the lab VLAN; the Cloudflare API token in `cloudflare-token.age` still valid for `calamooselabs.com`.
 6. **Hardware.** Arc B50 still at PCI `0000:03:00.0` (`hosts/homelab/devices/arc-b50/guest.nix`), NICs still `eno1` (10GbE, media VM) / `eno2` (2.5GbE, host + other guests). Check with `lspci -nn | grep -i display` and `ip link` from the ISO if anything was swapped.
 7. **Was the OS NVMe replaced?** `machines/workstations/MS-02/disko.nix` pins the 990 PRO by model + serial. On a different drive the installer refuses to partition (by design) unless you hand it the new path — see step 3 below.
 
@@ -101,7 +101,7 @@ sudo microvm -l                          # all four guests running
 sudo cala-health                         # the host's dashboard checks
 ```
 
-In each guest (`ssh hub@10.10.10.11` / `.35` / `.20`, or `sudo microvm -c <name>` on the host):
+In each guest (`ssh hub@10.10.10.10` / `.35` / `.20` / `.21`, or `sudo microvm -c <name>` on the host):
 
 ```bash
 systemctl list-units 'cala-firstboot-*' --all   # all active (exited) = restored
@@ -229,7 +229,7 @@ Two ways to reconcile:
 2. Install `homelab` from the ISO (steps 1–5 of the runbook) **while the old server is still up** — nothing on the NAS is modified by the install.
 3. Restoring `Preferences.xml` makes the new Plex *the same server* in plex.tv's eyes (same machine identifier and token). **Shut the old Plex down before the media guest's first boot, or immediately after**, so two servers do not fight over one identity. Same for the *arr apps and qBittorrent once their guests are up (duplicate indexer/API traffic otherwise).
 4. Verify (runbook steps 6–7), do the path fix-ups from section 3 if you chose that route, point the `plex.`/`radarr.`/`sonarr.`/`prowlarr.`/`qbit.calamooselabs.com` names at the guests, add `status.` and `home.calamooselabs.com` → `10.10.10.21` (the dashboard), and only then decommission the Proxmox VMs.
-   - **Plex remote access lives partly in the router.** Move the WAN port forward (TCP 32400, or whatever external port you use) from the old Plex VM to `10.10.10.11:32400`, and keep `10.10.10.11`, `.20`, `.21`, `.35` out of the DHCP pool (the guests are static). Check the WAN address is public (not CGNAT `100.64.0.0/10`). In Plex, *Settings → Remote Access*: enabled, *Manually specify public port* = the forwarded port; it must say *Fully accessible outside your network*. If the external port is not 32400, set `homelabStatus.plexPublicPort` in `settings.nix`. On the dashboard, *Plex remote access* (Plex's own state) and *Plex answers on the home IP from outside* (a real request from the Internet, made through the VPN) must both be green.
+   - **Plex remote access lives partly in the router.** Move the WAN port forward (TCP 32400, or whatever external port you use) from the old Plex VM to `10.10.10.10:32400`, and keep `10.10.10.10`, `.20`, `.21`, `.35` out of the DHCP pool (the guests are static). Check the WAN address is public (not CGNAT `100.64.0.0/10`). In Plex, *Settings → Remote Access*: enabled, *Manually specify public port* = the forwarded port; it must say *Fully accessible outside your network*. If the external port is not 32400, set `homelabStatus.plexPublicPort` in `settings.nix`. On the dashboard, *Plex remote access* (Plex's own state) and *Plex answers on the home IP from outside* (a real request from the Internet, made through the VPN) must both be green.
    - **qBittorrent asks no password from home** (any private address, `webUI.noLoginNetworks` in `hosts/torrent`); the password behind `qbit-password.age` (its PBKDF2 hash, `@ByteArray(salt:hash)`) is only asked of anything else.
 5. From here on the NixOS guests write their own backups to the same shares (Plex and qBittorrent daily via timers; the *arr apps per their *Backups* setting, which rides along in the restored database — make sure it says `/mnt/backups/<app>`).
 

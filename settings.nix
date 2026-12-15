@@ -23,7 +23,7 @@
       subnet = "10.10.10.0/26";
       prefixLength = 26;
       gateway = "10.10.10.1";
-      media = "10.10.10.11";
+      media = "10.10.10.10"; # Plex VM (static via vm-manager, MAC 02:00:00:00:00:10 — keep it out of the DHCP pool)
       homelab = "10.10.10.15";
       tci = "10.10.10.16"; # TCI private soul-link fleet (set a matching DHCP reservation)
       security = "10.10.10.20"; # UniFi Protect camera-wall VM (static via vm-manager, MAC 02:00:00:00:00:20 — keep it out of the DHCP pool)

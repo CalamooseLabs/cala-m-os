@@ -49,7 +49,7 @@ Domain roles: `calamos.family` is the personal domain (and the NAS, `nas.calamos
 | `ip.lab.subnet` | `10.10.10.0/26` | CIDR |
 | `ip.lab.prefixLength` | `26` (int) | Read by homelab, tci-private |
 | `ip.lab.gateway` | `10.10.10.1` | Default gateway |
-| `ip.lab.media` | `10.10.10.11` | media (Plex) guest |
+| `ip.lab.media` | `10.10.10.10` | media (Plex) guest |
 | `ip.lab.homelab` | `10.10.10.15` | homelab host |
 | `ip.lab.tci` | `10.10.10.16` | tci-private (soul-link fleet) |
 | `ip.lab.security` | `10.10.10.20` | security (UniFi Protect) guest |
