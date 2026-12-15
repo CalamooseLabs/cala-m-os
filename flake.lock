@@ -242,11 +242,11 @@
         "zed-editor": "zed-editor"
       },
       "locked": {
-        "lastModified": 1796592581,
-        "narHash": "sha256-Imy1PmhyljJ7RcV8RJGNCUlL6u7kPH6MxlfCaES85qE=",
+        "lastModified": 1797335165,
+        "narHash": "sha256-xdc4LABlWG6p48aprFuNXLp2eT55ez4LHYLIj6mHmoc=",
         "owner": "The-Company-Inc-Nerds",
         "repo": "the-cobblemon-initiative",
-        "rev": "289f0035120174d4d20c04a7a2c94eac3da56fe4",
+        "rev": "b4f9370927b425782a2bdda9f0f308eda7e24a74",
         "type": "github"
       },
       "original": {
