@@ -9,7 +9,10 @@
   # plex.service, :32400, retention 7) match this host, so no overrides needed.
   plexBackup = inputs.antlers.packages.${pkgs.stdenv.hostPlatform.system}.plex-backup;
 in {
-  imports = [inputs.antlers.nixosModules.antlers-scripts];
+  imports = [
+    inputs.antlers.nixosModules.antlers-scripts
+    ../../services/nfs-guard
+  ];
 
   services.plex = {
     enable = true;
@@ -45,9 +48,11 @@ in {
   # Upstream orders plex.service only after network.target, i.e. it can start
   # before the NFS library mounts are up and see /media/* empty. With "Empty
   # trash automatically after every scan" (Plex's default) a scan in that
-  # window would purge the whole library from the database. Hard-order Plex
-  # after its library mounts so it never runs against an empty library.
-  systemd.services.plex.unitConfig.RequiresMountsFor = ["/media/movies" "/media/tv-shows"];
+  # window would purge the whole library from the database. The guard
+  # (services/nfs-guard) never lets Plex start without both library mounts, and
+  # keeps retrying until the NAS is back (a power cut where the NAS boots after
+  # this guest used to leave Plex "dependency failed" until someone restarted it).
+  services.cala-nfs-guard.services.plex = ["/media/movies" "/media/tv-shows"];
 
   # Admin tooling: snapshot the server (plex-backup), and restore it after a
   # rebuild (plex-restore). Installed via the antlers scripts module.

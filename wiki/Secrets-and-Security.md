@@ -76,7 +76,7 @@ Operationally: keep the host's recipient YubiKey plugged in; if it was missing a
 
 Declared in `hosts/_core/options.nix` (default `"offline"`, which is agenix; `true` means the same). Every secret-consuming block is gated on it (`config.calamoose._secretsEnabled`), so flipping it to `false` skips all secret registration, the agenix install, and the VM secret share.
 
-**Hosts with `enableSecrets = false`:** `battlestation`, `livedata`, `openreturn`, `quorumcall`, the two public web boxes `cala-web` and `broadcast-proxy` (no YubiKey attached, and nothing from a vault is wanted on a box that faces the Internet), and the keyless homelab guests `media`, `torrent`, `security` (they read host-decrypted files from `/run/hostsecrets` instead). `broadcast`, `ai` and `tci-cloud` use `"online"` (Proton Pass, next section; on tci-cloud that covers `admin_password` and `nix-github-token`, the GitHub token for its private flake input, so the box fetches that input itself). These build without needing a decryptable Yubikey present.
+**Hosts with `enableSecrets = false`:** `battlestation`, `livedata`, `openreturn`, `quorumcall`, the two public web boxes `cala-web` and `broadcast-proxy` (no YubiKey attached, and nothing from a vault is wanted on a box that faces the Internet), and the keyless homelab guests `media`, `torrent`, `security`, `monitor` (they read host-decrypted files from `/run/hostsecrets` instead). `broadcast`, `ai` and `tci-cloud` use `"online"` (Proton Pass, next section; on tci-cloud that covers `admin_password` and `nix-github-token`, the GitHub token for its private flake input, so the box fetches that input itself). These build without needing a decryptable Yubikey present.
 
 ---
 
@@ -257,13 +257,13 @@ Cobblemon Overlay has none. After the move a value rotated in Proton Pass has to
 
 ## Secrets into MicroVM guests
 
-Guests stay **keyless**. The host decrypts to `/run/agenix` (host Yubikey present at host boot), then `cala-vm-manager` shares that directory read-only into each guest over virtiofs (only when `enableSecrets`):
+Guests stay **keyless**. The host decrypts to `/run/agenix` (host Yubikey present at host boot); `vm-hostsecrets-sync` copies it to a stable directory, and `cala-vm-manager` shares that read-only into each guest over virtiofs at `/run/hostsecrets` (only when `enableSecrets`). A guest that declares `secrets = [ ... ]` in the host's `vms.nix` gets its own copy holding only those names (`/run/vm-hostsecrets.d/<guest>`); `secrets = []` gets no share at all. On `homelab` every guest is scoped, so the Internet-facing Plex guest holds no secret, and the Cloudflare token never leaves the host:
 
-```nix
-shares = lib.optionals config.calamoose.enableSecrets [
-  { proto = "virtiofs"; tag = "agenix"; source = "/run/agenix"; mountPoint = "/run/hostsecrets"; }
-] ++ vm.shares ++ …;
-```
+| Guest | `/run/hostsecrets` |
+|-------|--------------------|
+| `torrent` | `proton-vpn.conf`, `qbit-password` |
+| `security` | `protect-api-key`, `protect-admin-password` |
+| `media`, `monitor` | (no share) |
 
 So a guest reads plaintext from `/run/hostsecrets/<name>`. Confirmed in the torrent guest:
 

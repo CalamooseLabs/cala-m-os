@@ -97,7 +97,8 @@ On the host (`ssh hub@10.10.10.15`, FIDO2 key; expect a new host key):
 systemctl status agenix-rerun microvms.target 'microvm@*'
 sudo ls /run/agenix                      # six files
 systemctl status acme-order-renew-calamooselabs.com.service
-sudo microvm -l                          # all three guests running
+sudo microvm -l                          # all four guests running
+sudo cala-health                         # the host's dashboard checks
 ```
 
 In each guest (`ssh hub@10.10.10.11` / `.35` / `.20`, or `sudo microvm -c <name>` on the host):
@@ -110,6 +111,7 @@ journalctl -u 'cala-firstboot-*' --no-pager     # what each restore did
 - `media`: `systemctl status plex`; open `https://plex.calamooselabs.com` and `https://app.plex.tv` — the server must show as **claimed/online** with the libraries present. If it shows as unclaimed, sign in and re-claim it once (the restored `Preferences.xml` normally carries the claim). Then, per library, run **Refresh All Metadata** and **Analyze** (or let the scheduled tasks do it) to rebuild posters, art, preview thumbnails and intro markers, and re-upload any custom artwork; check *Settings → Transcoder* still shows hardware acceleration (the Arc B50 passthrough: `ls /dev/dri` in the guest). Never recover with a flake revision whose Plex is **older** than the one that wrote the newest snapshot — Plex migrates databases forward only.
 - `torrent`: `systemctl status radarr sonarr prowlarr qbittorrent wireguard-namespace`; the apps' API keys, indexers, root folders (`/data`) and the qBittorrent download client (`10.200.200.2:8080`) come back from the restored databases. qBittorrent should list the torrents from the last backup and resume against `/data/Downloads`. In each *arr app check *Settings → General → Backups → Folder* still says `/mnt/backups/<app>` (it is database state, so it rides along with the restore), that the download-client test passes, and — if the backups predate the hardlink layout — that the root folders point under `/data` rather than the old `/media/*` mounts. In Prowlarr, run *Sync App Indexers* once if *System → Status* shows application warnings.
 - `security`: `systemctl status unifi-protect-monitor`; open `http://10.10.10.20:8460`.
+- `monitor`: open `https://status.calamooselabs.com` — every check there should go green within a few minutes (`sudo cala-health` in any guest shows that guest's checks right away). Its Gatus history is disposable; nothing is restored.
 
 ### 7. Afterwards — MANUAL
 - If the OS disk was replaced, update the by-id pin (step 3) and rebuild once.
@@ -226,13 +228,16 @@ Two ways to reconcile:
 1. Stage the NAS as above, check versions, decide on paths, push `master`.
 2. Install `homelab` from the ISO (steps 1–5 of the runbook) **while the old server is still up** — nothing on the NAS is modified by the install.
 3. Restoring `Preferences.xml` makes the new Plex *the same server* in plex.tv's eyes (same machine identifier and token). **Shut the old Plex down before the media guest's first boot, or immediately after**, so two servers do not fight over one identity. Same for the *arr apps and qBittorrent once their guests are up (duplicate indexer/API traffic otherwise).
-4. Verify (runbook steps 6–7), do the path fix-ups from section 3 if you chose that route, point the `plex.`/`radarr.`/`sonarr.`/`prowlarr.`/`qbit.calamooselabs.com` names at the guests, and only then decommission the Proxmox VMs.
+4. Verify (runbook steps 6–7), do the path fix-ups from section 3 if you chose that route, point the `plex.`/`radarr.`/`sonarr.`/`prowlarr.`/`qbit.calamooselabs.com` names at the guests, add `status.` and `home.calamooselabs.com` → `10.10.10.21` (the dashboard), and only then decommission the Proxmox VMs.
+   - **Plex remote access lives partly in the router.** Move the WAN port forward (TCP 32400, or whatever external port you use) from the old Plex VM to `10.10.10.11:32400`, and keep `10.10.10.11`, `.20`, `.21`, `.35` out of the DHCP pool (the guests are static). Check the WAN address is public (not CGNAT `100.64.0.0/10`). In Plex, *Settings → Remote Access*: enabled, *Manually specify public port* = the forwarded port; it must say *Fully accessible outside your network*. If the external port is not 32400, set `homelabStatus.plexPublicPort` in `settings.nix`. On the dashboard, *Plex remote access* (Plex's own state) and *Plex answers on the home IP from outside* (a real request from the Internet, made through the VPN) must both be green.
+   - **qBittorrent asks no password from home** (any private address, `webUI.noLoginNetworks` in `hosts/torrent`); the password behind `qbit-password.age` (its PBKDF2 hash, `@ByteArray(salt:hash)`) is only asked of anything else.
 5. From here on the NixOS guests write their own backups to the same shares (Plex and qBittorrent daily via timers; the *arr apps per their *Backups* setting, which rides along in the restored database — make sure it says `/mnt/backups/<app>`).
 
 ---
 
 ## Known limitations
 
+- **NAS late after a power cut.** Plex, qBittorrent and the \*arr apps no longer stay down when the NAS (or `nas.calamos.family`'s DNS) comes up after the guests: `services/nfs-guard` keeps retrying and starts them a minute or two after the NAS is back. The dashboard shows them red until then.
 - **Plex metadata** (`Metadata/`, `Media/` bundles: artwork, intro/credit markers, chapter thumbnails, custom uploads) is not in the backup; the database is. Plex re-fetches agent metadata, custom artwork is gone. Backing up the whole `Plex Media Server/` directory (minus `Cache/`) would close this gap at the cost of size.
 - **Let's Encrypt limits.** Every reinstall registers a new ACME account and orders a fresh wildcard certificate (`/var/lib/acme` is on the wiped disk). Let's Encrypt allows 5 duplicate certificates per week; a run of repeated reinstalls can hit that, after which the guests stay on the placeholder cert until the window passes.
 - **Self-signed window.** Until `acme-order-renew` succeeds (needs the Cloudflare token, i.e. `agenix-rerun`) the guests' Caddy serves the placeholder cert. Caddy picks the real one up on its daily reload; `systemctl restart caddy` in the guest if you want it now.

@@ -37,7 +37,18 @@ in {
 
     # Caddy SSL
     ../../services/caddy
+
+    # Start a service only with its NAS paths mounted, retrying until they are
+    ../../services/nfs-guard
+
+    # Health checks for the homelab dashboard (VPN leak check, qBittorrent, *arr, NFS)
+    ../../services/cala-health
   ];
+
+  services.cala-health = {
+    enable = true;
+    machine = "torrent";
+  };
 
   services.cala-caddy = {
     enable = true;
@@ -60,7 +71,7 @@ in {
         # One mount of the library root → downloads and library share a
         # filesystem, so *arr imports are instant hardlinks (zero data copied).
         # nofail so a not-yet-ready NAS can't wedge boot; qBittorrent/*arr wait
-        # for the mount via RequiresMountsFor below.
+        # for the mount via services/nfs-guard below.
         "${dataRoot}" = {
           device = "${cala-m-os.nfs.server}:${cala-m-os.nfs.media.root}";
           fsType = "nfs";
@@ -102,11 +113,13 @@ in {
 
   # In hardlink mode, anything that touches the shared mount must start after it.
   # Without this, qBittorrent's preStart `mkdir -p` would create the download dir
-  # on the local root and mask the NFS mount.
-  systemd.services = lib.mkIf hardlink {
-    qbittorrent.unitConfig.RequiresMountsFor = dataRoot;
-    radarr.unitConfig.RequiresMountsFor = dataRoot;
-    sonarr.unitConfig.RequiresMountsFor = dataRoot;
+  # on the local root and mask the NFS mount. The guard runs before that preStart,
+  # never starts the app without the mount, and retries until the NAS is back (a
+  # NAS that booted after this guest used to leave all three "dependency failed").
+  services.cala-nfs-guard.services = lib.mkIf hardlink {
+    qbittorrent = [dataRoot];
+    radarr = [dataRoot];
+    sonarr = [dataRoot];
   };
 
   services.qbittorrent-vpn = {
@@ -126,6 +139,9 @@ in {
       # any Host by default; restricting it to the proxied name is DNS-rebinding
       # hardening, not a requirement.
       serverDomains = ["qbit.${cala-m-os.fqdn}"];
+      # No login from home: any private (LAN/VLAN) address uses the WebUI directly.
+      # Anything else would get the login page.
+      noLoginNetworks = ["10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16"];
     };
 
     downloads =

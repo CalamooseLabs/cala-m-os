@@ -27,7 +27,15 @@ in {
 
     # Caddy SSL
     ../../services/caddy
+
+    # Health checks for the homelab dashboard (Plex, remote access, GPU, NFS, backups)
+    ../../services/cala-health
   ];
+
+  services.cala-health = {
+    enable = true;
+    machine = "media";
+  };
 
   services.cala-caddy = {
     enable = true;
