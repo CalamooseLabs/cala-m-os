@@ -234,9 +234,11 @@
 #   confirm Mom's Rare Candy. A switch never restarts the hub, so the order
 #   holds by itself as long as step 3 waits for step 2.
 #     1. Merge the mod's pull request #16, then this repo's, whose flake.lock
-#        pins that pull request's head (b4f93709; if the pull request gains
-#        a commit before it merges, the pin moves with it): with an older
-#        pin soloTerms, worldSettings and spectate do not exist and the
+#        pins that pull request's head (b4f93709). If the pull request gains
+#        a commit before it merges, move this lock to the new head by hand
+#        (rev, narHash, lastModified; step 2's q5xsfw0b changes with it)
+#        before merging this one. With an older pin soloTerms,
+#        worldSettings, spectate and runLedger do not exist, and the
 #        evaluation fails on an unknown option.
 #     2. Switch (an Updates command above). The warden restarts on its new
 #        config — `journalctl -u tci-server-warden` says `solo terms: ON — …`,
@@ -260,14 +262,14 @@
 #        The first line must read `The Viewing Gallery: ON`; if it reads OFF,
 #        `sudo tci-gallery on`.
 #     5. Worlds join the gallery and the ledger AS THEY RESTART. A world that
-#        was running before step 3 keeps its old jar and marker — no
-#        /settings, never listed, no run summary — until it next stops (five
-#        minutes empty) and starts on the new bundle. The proof is per world:
-#        a fresh TCI_PRESENCE.json in its run dir, LISTED in `tci-gallery
-#        status` while one of its players is on the floor (`not listed —
-#        presence missing` before its restart), and its run in the ledger.
-#        Nothing from before is backfilled; a run already under way shows up
-#        as adopted.
+#        started before the new bundle went live (step 2's *) runs the old
+#        jar — no /settings, never listed, no run summary — until it next
+#        stops (five minutes empty) and starts on the new bundle. The proof
+#        is per world: a fresh TCI_PRESENCE.json in its run dir, LISTED in
+#        `tci-gallery status` while one of its players is on the floor (`not
+#        listed — presence missing` before its restart), and its run in the
+#        ledger. Nothing from before is backfilled; a run already under way
+#        shows up as adopted.
 #     6. The ledger (header: Run history):
 #          ssh hub@5.78.214.170 sudo tci-runs        # the summary
 #          ssh hub@5.78.214.170 sudo tci-runs list   # runs, newest first
