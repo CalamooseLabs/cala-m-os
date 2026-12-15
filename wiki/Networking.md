@@ -13,7 +13,7 @@ The **lab** subnet **`10.10.10.0/26`** holds the homelab and its services:
 | Address | Host/role |
 |---------|-----------|
 | `10.10.10.1` | gateway |
-| `10.10.10.11` | media (Plex) guest |
+| `10.10.10.10` | media (Plex) guest |
 | `10.10.10.15` | homelab |
 | `10.10.10.16` | tci-private |
 | `10.10.10.20` | security guest |
