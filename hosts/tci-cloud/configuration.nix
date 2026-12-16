@@ -131,7 +131,7 @@
 #   moves to gets its first full build ON THIS BOX — and the public co-op code
 #   (new in mod 1.0.21; 1.0.22 was the go-live round, 1.0.23 followed on
 #   2026-12-06; since the merge of the change that moved it, the pin names
-#   1.0.25, which carries 1.0.24 as well: b4f93709, the head of the mod's
+#   1.0.25, which carries 1.0.24 as well: 8ea96bf7, the merge of the mod's
 #   pull request #16) its first real play: watch that build, and walk the
 #   player flow once yourself before the address circulates. The same
 #   pipeline was run off the box for 1.0.22 (gradle build, then
@@ -233,13 +233,11 @@
 #   fourth term with 400) and every solo start is told the office could not
 #   confirm Mom's Rare Candy. A switch never restarts the hub, so the order
 #   holds by itself as long as step 3 waits for step 2.
-#     1. Merge the mod's pull request #16, then this repo's, whose flake.lock
-#        pins that pull request's head (b4f93709). If the pull request gains
-#        a commit before it merges, move this lock to the new head by hand
-#        (rev, narHash, lastModified; step 2's q5xsfw0b changes with it)
-#        before merging this one. With an older pin soloTerms,
-#        worldSettings, spectate and runLedger do not exist, and the
-#        evaluation fails on an unknown option.
+#     1. Merge this repo's change, whose flake.lock pins the mod's merged
+#        pull request #16 (8ea96bf7 on its default branch; the same tree as
+#        the pull request's head, so step 2's q5xsfw0b is unchanged). With
+#        an older pin soloTerms, worldSettings, spectate and runLedger do not
+#        exist, and the evaluation fails on an unknown option.
 #     2. Switch (an Updates command above). The warden restarts on its new
 #        config — `journalctl -u tci-server-warden` says `solo terms: ON — …`,
 #        `world settings: ON — …`, `viewing gallery: ON — …` and `run ledger:
