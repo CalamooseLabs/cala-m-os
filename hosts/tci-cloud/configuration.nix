@@ -25,20 +25,33 @@
 # below are for (their manual is the header of nix/tci-server.nix in the
 # cobblemon-initiative repo; the players' side is that repo's wiki page
 # Development-Multiplayer-Server).
-#   The player flow, in three lines:
+#   The player flow, in four steps:
 #     1. Join 5.78.214.170 with the multiplayer pack. The lobby greets every
-#        joiner with clickable [Play solo] [Co-op venture] [Status].
-#     2. Solo: /tci-hub play boots your own world and transfers you into it.
+#        joiner with clickable [Play solo] [Co-op venture] [Watch a run]
+#        [Status].
+#     2. Solo: /tci-hub play boots your own world and transfers you into it;
+#        /tci-hub candy on|off (or the greeting's [ON] [OFF]) chooses Mom's
+#        Rare Candy for the next run that begins (soloTerms, mod 1.0.24).
 #        Co-op: /tci-hub coop invite <name> (up to four); the founder sets the
 #        terms — soul link (ONE health bar and ONE hunger bar, one death ends
 #        it for all) or none (a fallen colleague can be revived within 120 s,
-#        else the run fails for the group), PvP, trading & battling — everyone
-#        agrees, the founder signs, and /tci-hub play boards the whole group.
-#        Three starters, four seats: the fourth to choose gets 30 Poké Balls.
+#        else the run fails for the group), PvP, trading & battling, Mom's
+#        Rare Candy — everyone agrees, the founder signs, and /tci-hub play
+#        boards the whole group. Three starters, four seats: the fourth to
+#        choose gets 30 Poké Balls.
 #     3. A run that ends by death walks its players back to the lobby by itself
 #        (solo: some ten seconds after the death) and the next /tci-hub play
-#        starts a fresh world. /tci-hub abandon | coop leave | coop disband end
-#        a world or a group for good — no operator.
+#        starts a fresh world — the Classic death, the standard (step 4).
+#        /tci-hub abandon | coop leave | coop disband end a world or a group
+#        for good — no operator.
+#     4. In the world, /settings changes that run's rules for the rest of the
+#        run (worldSettings, mod 1.0.25): difficulty (the world stays
+#        hardcore), the death — Classic, or KEEP WORLD: the fallen go back to
+#        the lobby ALIVE, the world is kept and closes, and they re-queue to
+#        continue — the Nuzlocke rules and the progression knobs. The solo
+#        owner or any member changes them, anyone else reads; the next run
+#        starts on the standard rules. From the lobby, /tci-hub spectate
+#        watches somebody else's run (header: Watching a run).
 #
 # Deploy from devbox at /etc/nixos, or from the box itself. The cobblemon-
 # initiative input is a PRIVATE repo: on devbox only root's nix holds the GitHub
@@ -106,8 +119,8 @@
 #   it finds still booting, but no longer for one that had only just come up
 #   (Sizing), and it reclaims nothing for its first hour (Nobody retires
 #   worlds by hand). After changing a hub-side knob (greeting, coop.terms,
-#   selfService, clientGate) restart the hub when the lobby is quiet; worlds
-#   pick everything up as they next start.
+#   selfService, clientGate, soloTerms, worldSettings, spectate) restart the
+#   hub when the lobby is quiet; worlds pick everything up as they next start.
 #   The game bundle: the box builds it ITSELF (services.tci-server.bundleBuild,
 #   the mod module's BUNDLE BUILD) from the flake input that pins the mod — the
 #   repo's own `gradle build` + build_mrpack.py --profile server pipeline runs on
@@ -116,19 +129,29 @@
 #   install needs no deploy step, and the bundle needs no GitHub fetch of its
 #   own (the ~2 GB source travels inside the system closure). Whatever the pin
 #   moves to gets its first full build ON THIS BOX — and the public co-op code
-#   (new in mod 1.0.21; 1.0.22 was the go-live round; since 2026-12-06 the pin
-#   names 1.0.23, the mod's merge commit 289f0035) its first real play:
-#   watch that build, and walk the player flow once yourself before the address
-#   circulates. The same pipeline was run off the box for 1.0.22 (gradle
-#   build, then build_mrpack.py --profile server --cache --out-dir) and again
-#   for the 1.0.23 pin on 2026-12-06 (from a git archive of 289f0035, with a
-#   fresh gradle home), and both bundles booted with no function, tag or mixin
-#   error: 107 mods on 1.0.22, 105 on 1.0.23 (the sorter and the kyrptconfig
-#   nested in it are gone, and so is /invsort). That proves the source builds
-#   and loads, not that THIS box's first build goes through. The 1.0.23 run's
-#   first try failed on HTTP 429 (Too Many Requests) from Maven Central while
-#   fetching the voxy build's dependencies, and a retry a minute later went
-#   through; if the box's build fails that way, `sudo tci-bundle build` again.
+#   (new in mod 1.0.21; 1.0.22 was the go-live round, 1.0.23 followed on
+#   2026-12-06; since the merge of the change that moved it, the pin names
+#   1.0.25, which carries 1.0.24 as well: b4f93709, the head of the mod's
+#   pull request #16) its first real play: watch that build, and walk the
+#   player flow once yourself before the address circulates. The same
+#   pipeline was run off the box for 1.0.22 (gradle build, then
+#   build_mrpack.py --profile server --cache --out-dir) and again for the
+#   1.0.23 pin on 2026-12-06 (from a git archive of 289f0035,
+#   with a fresh gradle home), and both bundles booted with no function, tag
+#   or mixin error: 107 mods on 1.0.22, 105 on 1.0.23 (the sorter and the
+#   kyrptconfig nested in it are gone, and so is /invsort). That proves the
+#   source builds and loads, not that THIS box's first build goes through.
+#   1.0.24 and 1.0.25 had no such run before this pin: neither was built into
+#   a bundle or a pack, and a lobby, the warden and a 1.0.25 world have never
+#   run together as a fleet — each half was played on a dev server (from the
+#   Gradle classpath, a hand-written marker, warden.py or a stub beside it;
+#   the mod wiki's Development-Multiplayer-Server, Verified, and not). This
+#   box's build is the first, and its first hub restart the first time the
+#   candy choice, /settings, the gallery and the run ledger meet each other:
+#   walk the flow yourself (ROLLING OUT, below). The 1.0.23 run's first try
+#   failed on HTTP 429 (Too Many Requests) from Maven Central while fetching
+#   the voxy build's dependencies, and a retry a minute later went through; if
+#   the box's build fails that way, `sudo tci-bundle build` again.
 #     ssh hub@5.78.214.170 'journalctl -fu tci-bundle-build'   # the first build also
 #                                                   # downloads Maven/Modrinth/Fabric deps
 #     ssh hub@5.78.214.170 sudo tci-bundle status   # pinned source, live link, pin, bundles
@@ -155,7 +178,7 @@
 #   content (an item, a block, an entity, a sound) forces the reinstall after
 #   all. Publish the new pack with every release anyway: an old client is
 #   admitted, it is not updated.
-#   1.0.22 and 1.0.23 add no registry entry, payload or language key of the
+#   1.0.22 to 1.0.25 add no registry entry, payload or language key of the
 #   mod's own, so that still holds. What an OLDER pack gets from a 1.0.22 server
 #   is everything the server decides: gift Pokémon locked until the previous
 #   town's badge, the closed Battle Frontier and its COMING SOON card, the
@@ -170,9 +193,17 @@
 #   and Yan stop hailing there too (that part is in the jar), but a player who
 #   paid either bow-out and talks to them can still get stuck (mod wiki:
 #   Development-Multiplayer-Server, Known limits). All three were played on a
-#   dev server with a client on 2026-12-06; not on this box. What an older pack does NOT get is client-side: the repaired
-#   graphics selector, the 75 % volume default and, on 1.0.22 only, the
-#   Inventory Sorting button and key.
+#   dev server with a client on 2026-12-06; not on this box. From a 1.0.24
+#   server an older pack also gets Mom's Rare Candy (Cobblemon's own
+#   rare_candy with vanilla components; the choice is chat and commands), and
+#   from a 1.0.25 one /settings, the Viewing Gallery (its menu is a vanilla
+#   chest screen, a visit is vanilla spectator mode) and the run ledger — all
+#   decided on the server. Read from the diffs: no pack older than 1.0.25 has
+#   been tried against either, as a player or as a visitor. What an older pack
+#   does NOT get is client-side: the repaired graphics selector, the 75 %
+#   volume default and, on 1.0.22 only, the Inventory Sorting button and key
+#   (1.0.24's one client change is the single-player candy row in the mod's
+#   settings screen, which a fleet never reads; 1.0.25 has none).
 #   Inventory Sorting was in 1.0.22 alone. The 1.0.22 bundle carries it (the
 #   sort runs on the server): a client without the jar still joins — the mod
 #   registers nothing, only three payloads — and middle- or double-click on an
@@ -180,7 +211,7 @@
 #   open to every player and CRASHES a dedicated server (it runs client code);
 #   the mod answers it with a refusal (compat/InventorySorterGuard, from mod
 #   commit bc18ee44, an ancestor of every 1.0.22 rev this repo has pinned).
-#   Hence the 1.0.22 rule, history now that the pin is on 1.0.23: never ship that
+#   Hence the 1.0.22 rule, history now that the pin is past it: never ship that
 #   jar to this box with a mod build older than 1.0.22. 1.0.23 (2026-12-06, the
 #   owner's call: a poor sort, and its P key is also Cobblemon's summary key in
 #   this pack and got in the way of opening the party) takes the sorter, its
@@ -195,12 +226,73 @@
 #   instance, as for every pack update). A 1.0.23 pack on a 1.0.22 server (a
 #   `tci-bundle use` rollback, say) is a pack without the jar, as above: it
 #   joins and the click sorts still run there. Equally untried.
+#   ROLLING OUT 1.0.24 + 1.0.25 (this pin: Mom's Rare Candy, then world
+#   settings, the Viewing Gallery and the run ledger). The warden goes FIRST,
+#   the hub after it: the other way round — a 1.0.24+ lobby against the
+#   1.0.23 warden — every co-op signing fails (the old warden answers the
+#   fourth term with 400) and every solo start is told the office could not
+#   confirm Mom's Rare Candy. A switch never restarts the hub, so the order
+#   holds by itself as long as step 3 waits for step 2.
+#     1. Merge the mod's pull request #16, then this repo's, whose flake.lock
+#        pins that pull request's head (b4f93709). If the pull request gains
+#        a commit before it merges, move this lock to the new head by hand
+#        (rev, narHash, lastModified; step 2's q5xsfw0b changes with it)
+#        before merging this one. With an older pin soloTerms,
+#        worldSettings, spectate and runLedger do not exist, and the
+#        evaluation fails on an unknown option.
+#     2. Switch (an Updates command above). The warden restarts on its new
+#        config — `journalctl -u tci-server-warden` says `solo terms: ON — …`,
+#        `world settings: ON — …`, `viewing gallery: ON — …` and `run ledger:
+#        ON — /var/lib/tci-server-ledger` — while the hub and every running
+#        world go on untouched and the new bundle builds in the background:
+#          ssh hub@5.78.214.170 'journalctl -fu tci-bundle-build'
+#          ssh hub@5.78.214.170 sudo tci-bundle status   # wait until the new
+#                                  # bundle-…-q5xsfw0b directory carries
+#                                  # the * (q5xsfw0b: this pin's source id)
+#     3. Once the new bundle is live, restart the hub WHEN THE LOBBY IS QUIET
+#        (it reads its jar and its marker once; a restart drops whatever
+#        paperwork is pending there — groups being formed, invitations):
+#          ssh hub@5.78.214.170 sudo systemctl restart tci-server-hub
+#        `journalctl -u tci-server-hub` then says `[Hub] WORLD SETTINGS on —
+#        …` and `[Hub] VIEWING GALLERY on — …`; the greeting shows [Watch a
+#        run] and the candy line, and /tci-hub candy and /tci-hub spectate
+#        answer.
+#     4. The gallery's own switch:
+#          ssh hub@5.78.214.170 sudo tci-gallery status
+#        The first line must read `The Viewing Gallery: ON`; if it reads OFF,
+#        `sudo tci-gallery on`.
+#     5. Worlds join the gallery and the ledger AS THEY RESTART. A world that
+#        started before the new bundle went live (step 2's *) runs the old
+#        jar — no /settings, never listed, no run summary — until it next
+#        stops (five minutes empty) and starts on the new bundle. The proof
+#        is per world: a fresh TCI_PRESENCE.json in its run dir, LISTED in
+#        `tci-gallery status` while one of its players is on the floor (`not
+#        listed — presence missing` before its restart), and its run in the
+#        ledger. Nothing from before is backfilled; a run already under way
+#        shows up as adopted.
+#     6. The ledger (header: Run history):
+#          ssh hub@5.78.214.170 sudo tci-runs        # the summary
+#          ssh hub@5.78.214.170 sudo tci-runs list   # runs, newest first
+#     7. Walk it once yourself, with a second account: a solo run begun with
+#        the candy on, /settings in it, the second account watching it
+#        through /tci-hub spectate while /gallery lists it, and the run in
+#        `sudo tci-runs list`. Then build and publish the new client pack
+#        (above); older packs keep playing.
+#   Turning a part off again is not the reverse: the gallery comes off with
+#   `sudo tci-gallery off` FIRST (header: Watching a run), and worldSettings
+#   off changes runs in progress without a word to their players (its
+#   comment below). A bundle rollback (`tci-bundle use` the 1.0.23 bundle)
+#   keeps the new warden and options: a world that starts on the old jar
+#   ignores them — never listed, no /settings, and a run that chose KEEP
+#   WORLD is back on the Classic death — so it is worldSettings off for every
+#   world that cycles (reasoned from the module, not tried).
 #   Hetzner side (outside this repo): the Cloud Firewall, if one is attached,
 #   must pass TCP 22, 25565 and 25600-25629 (sshd, the hub, and one port per
 #   provisionable world, up to 25600 + maxProvisioned - 1). The event's rule
 #   stopped at 25609 — WIDEN it, or every player whose world lands on slot 10
 #   or higher hangs at the transfer. Nothing else is open: RCON and the warden
-#   (127.0.0.1:25580) never leave the box.
+#   (127.0.0.1:25580) never leave the box. The Viewing Gallery needs no port of
+#   its own: a visitor is transferred to the world's port in that range.
 #   Reinstall in place (no media): `sudo cala-reinstall` on the box — it carries
 #   the box's own Proton PAT (/var/lib/proton-pass-cli/pat): the installer
 #   fetches the GitHub token from it (cala-nix-token) and seeds it back onto the
@@ -223,18 +315,22 @@
 #        devbox's checkout: unmerged, it reinstalls the event fleet, and with a
 #        stale pin the options set below (clientGate, coop.terms, selfService,
 #        reclaim, …) do not exist and the evaluation fails.
-#     2. If the event's memory numbers still matter, copy them off first — they
-#        are the only measured sizing data there is:
+#     2. Copy off what only this box holds. The memory numbers, if they still
+#        matter — they are the only measured sizing data there is:
 #          scp hub@5.78.214.170:/var/lib/tci-server-metrics/mem.csv .
+#        and the run ledger, which nothing regenerates (header: Run history —
+#        the tarball, and where it goes back).
 #     3. Widen the Cloud Firewall (above), then reinstall in place (above). The
 #        first-install route from Rescue works too; it needs the PAT seeded
 #        again (--extra-files) and gives the box new SSH host keys.
-#     4. Restore nothing. The reinstall wipes the worlds, the registry and the
-#        name cache, every built bundle and its build caches, the warden token
-#        and the metrics CSV, and all of it regenerates: the token at
-#        activation (tciWardenToken below), the bundle from the pinned source
-#        (the hub waits for that first build), the registry and the worlds as
-#        players arrive, the op's uuid from Mojang at the hub's first start.
+#     4. Restore nothing but the ledger. The reinstall wipes the worlds, the
+#        registry and the name cache, every built bundle and its build caches,
+#        the warden token, the metrics CSV and the run ledger, and all of it
+#        but the ledger regenerates: the token at activation (tciWardenToken
+#        below), the bundle from the pinned source (the hub waits for that
+#        first build), the registry and the worlds as players arrive, the op's
+#        uuid from Mojang at the hub's first start. Put the ledger back before
+#        anyone plays (Run history), or the box starts a new one.
 #        cala-reinstall carries the Proton PAT and the SSH host keys across.
 #        `cat /run/current-system/nixos-version` — the system label, which the
 #        boot-menu entry shows too — then starts with cala-2.0.0
@@ -317,7 +413,9 @@
 #     (emptyShutdownMinutes), a dead run's after about 10 s, and a player who
 #     does nothing for 30 minutes is disconnected (player-idle-timeout — in
 #     the worlds only, never in the lobby), so a client left open overnight
-#     does not hold one of the ten slots and its memory.
+#     does not hold one of the ten slots and its memory. A gallery visitor
+#     never keeps a world up, and loads no chunks of its own; the warden
+#     issues no pass while the gate is closed (header: Watching a run).
 # CPU is the second ceiling: 8 vCPUs for up to 11 JVMs, every cold boot copies
 # a 3.5 GB world and starts a modded JVM (hub.preparingCapSeconds = 900 is the
 # patience for that), and a bundle rebuild may be running beside them at Nice
@@ -342,8 +440,10 @@
 # of the 240), a ~3 GB working copy + caches under /var/lib/tci-bundle and
 # ~4 GB per kept bundle under /srv/tci (the live one + 2 older), beside the 8G
 # swap partition and the nix store (every lock bump brings another ~2 GB of
-# mod source until old generations are collected). Thirty worlds is what this
-# disk safely holds: maxProvisioned goes up only together with the disk.
+# mod source until old generations are collected), and the run ledger (about
+# 200 MB a year at 100 runs a day, never pruned — header: Run history). Thirty
+# worlds is what this disk safely holds: maxProvisioned goes up only together
+# with the disk.
 #
 # Nobody retires worlds by hand. Players end their own (selfService): /tci-hub
 # abandon deletes a solo world and frees its slot, /tci-hub coop leave takes a
@@ -367,7 +467,8 @@
 # first a world whose run has ended or that never started, once it has been
 # quiet for an hour; then the least recently used world, provided nobody has
 # used it for 30 days. Nothing else is ever taken: a world with a live run
-# that was used in the last 30 days stays, whatever the demand. "Last used" is
+# that was used in the last 30 days stays, whatever the demand — a run kept by
+# a KEEP WORLD death (/settings) has not ended and is one. "Last used" is
 # the latest of the world's last start, the last time the lobby asked the
 # warden about it (its owner or a member at the desk; for a player waiting in
 # the line the lobby asks again every two minutes) and the last time the
@@ -389,6 +490,84 @@
 # nobody has started the next one in it, or when a world has sat untouched for
 # 30 days. The two levers are reclaim.minIdleHours (a shorter protection) and
 # more disk with a higher maxProvisioned (a Hetzner Volume or a bigger plan).
+# KEEP WORLD (/settings, mod 1.0.25) brings "full" sooner: a run whose players
+# chose it does not end at a death, so fewer worlds come free that way — the
+# lever is the same.
+#
+# Watching a run — the Viewing Gallery (spectate below, mod 1.0.25). Anyone in
+# the lobby opens /tci-hub spectate (or the greeting's [Watch a run]): a menu
+# of the runs being played right now, with their players, terms, custom
+# rules, badges and seats. A click asks the warden for a visitor's PASS — 60
+# seconds, for that player and that world, written into the world's run dir;
+# refused while the kill switch is thrown or the memory gate is closed, to
+# the run's own players, for a world that is not listed and for a full one —
+# and the lobby transfers the player to the world's port. THE DOOR is the
+# world's own: before the player exists in the world, the armed jar admits
+# the run's players (by uuid), the op and pass holders — nobody else, a
+# direct connection to the port included ("Visit through the lobby's Viewing
+# Gallery."). Nix opens no door: the whitelist files render as before and
+# only the armed jar lifts their check, so a world on an older jar keeps the
+# vanilla door shut. A visitor spectates and does nothing else: no block,
+# chest, NPC or Pokémon answers, no battle, trade, ride or advancement, no
+# damage taken, no run ended; the commands are /lobby, /settings and
+# /my-office (both read-only), /help and the quest tracker's keys; the camera
+# stays on a run player (sneak to fly free; 128 blocks away the tether pulls
+# them back); they load no chunks of their own and never keep a world up.
+# quietVisitors (the module's default, stated below): visitors watch in
+# silence — they cannot chat, the run's chat does not reach them (system
+# lines do) and /msg /tell /w /me are not theirs. At most 4 visitors a world
+# (maxVisitors; the op is not counted) and 60 minutes a visit
+# (maxVisitMinutes — visitors are exempt from the idle kick, this bounds a
+# visit instead). They are sent home when the run's players have been off the
+# floor for 20 s, when the run ends, when its players close their gallery or
+# show them out (/gallery; the `visitors` preference, open by default), and
+# at the kill switch. A world is LISTED only while its own jar says it is
+# playing, open and has a run player on the floor (TCI_PRESENCE.json): a
+# world still running from before the switch is simply not listed.
+#   `sudo tci-gallery status` shows the switch, the memory gate, the seats and
+# every running world, LISTED or not and why. `sudo tci-gallery off` is the
+# KILL SWITCH: every pass refused, nothing listed, the visitors inside every
+# world sent home at once; it survives warden restarts, and `sudo
+# tci-gallery on` reopens. To take the gallery away for good, `tci-gallery
+# off` FIRST, then spectate.enable = false, switch and restart the hub;
+# worlds disarm as they cycle, all but two server.properties keys a kept
+# world holds until a new bundle re-seeds it (max-players and
+# hide-online-players; the module's spectate.enable description has the
+# overrides that take them back sooner). Journal: the warden's `gallery: pass
+# for …` / `gallery: no pass for …`, the lobby's `[Hub] Gallery: …`, a
+# world's `[Gallery] …` lines.
+#
+# Run history — the run ledger (runLedger below, mod 1.0.25, ON by default).
+# Every solo and co-op run on the box is one JSON record: its players' names
+# and uuids, play time, badges, dex, deaths, Pokémon lost, party and how it
+# ended. Each world writes its run summary (TCI_RUN.json) and the warden
+# harvests it every minute and whenever a run begins or ends, into
+# /var/lib/tci-server-ledger (runLedger.dir, the default: root's, 0700, files
+# 0600). That is outside the worlds' state, so no reset, abandon, disband,
+# reclaim or retire touches it. Read it over SSH:
+#     ssh hub@5.78.214.170 sudo tci-runs                   # the summary
+#     ssh hub@5.78.214.170 sudo tci-runs list --wide       # runs, newest first
+#     ssh hub@5.78.214.170 sudo tci-runs show <Name>-<n>   # one run in full
+#     ssh hub@5.78.214.170 sudo tci-runs player <name>     # one account's runs
+# (also `players`, `online`, `--since 7d`, `--json`). Nothing is pruned (about
+# 200 MB a year at 100 runs a day), and it is personal data of the public's
+# players, kept until root deletes it: delete only ENDED runs' records, then
+# restart tci-server-warden, which rebuilds the index — the module's
+# runLedger.enable description has the recipe.
+#   cala-reinstall WIPES /var/lib, the ledger with it. Before any reinstall
+# (the from-scratch steps above included), copy it off from devbox:
+#     ssh hub@5.78.214.170 'sudo tar -C /var/lib -czf - tci-server-ledger' \
+#       >ledger-$(date +%F).tgz
+#     ssh hub@5.78.214.170 sudo tci-runs export >runs-$(date +%F).json
+# The tarball is what goes back; the export is a jq-friendly copy that nothing
+# reads back. Right after the reinstall, before anyone plays:
+#     scp ledger-<date>.tgz hub@5.78.214.170:
+#     ssh hub@5.78.214.170 'sudo systemctl stop tci-server-warden &&
+#       sudo tar -C /var/lib -xzpf ledger-<date>.tgz &&
+#       sudo systemctl start tci-server-warden'
+# The warden rebuilds the index and its state from the records, every world's
+# run numbers carry on, and runs still active at the reinstall are closed as
+# retired (their worlds went with it).
 #
 # The op. TheCalamoose is level 4 on the hub AND in every world, rewritten into
 # ops.json at each unit start: an in-game /op never sticks and nobody else is
@@ -397,23 +576,36 @@
 # start needs api.mojang.com and the exact spelling. An op passes every
 # whitelist and the player cap. In the lobby, /tci-hub info prints the warden's
 # view (worlds running, starting and stopped, provisioned n/30, and
-# memoryShort=true while the memory gate is closed) and the queue. The mod's
-# /cobblemon-initiative commands are op-only in the lobby — they act on a run,
-# and the lobby is open to strangers; the one exception is `track`, the quest
-# tracker's keys, which only moves the caller's own cursor.
+# memoryShort=true while the memory gate is closed), the queue and the
+# gallery's line. The mod's /cobblemon-initiative commands are op-only in the
+# lobby — they act on a run, and the lobby is open to strangers; the one
+# exception is `track`, the quest tracker's keys, which only moves the
+# caller's own cursor. In a world the op may change /settings like a run
+# player (the announcement names him "(operator)").
 # Any world can be joined straight on its port (the registry on the box maps
-# players to ports: `sudo cat /var/lib/tci-server/registry.json`): on a co-op
-# floor a visitor who is not on the roster is forced into spectator, but on a
-# SOLO floor an op arrives as an ordinary survival player. Only the OWNER's
-# death ends a solo run: an op who dies on a visit does not take the owner's
-# world with him — and is not walked back to the lobby either (leave, or
-# /gamemode out of it). Switch to /gamemode spectator at once all the same — a
-# survival visitor is a second player inside somebody's solo run — and do not
-# linger: a visitor keeps the world from spinning down (the 30-minute idle
-# kick applies to the op like anyone else). Root on the box adds the module's
-# own tools: tci-server-reset <player|hub> (wipe + reseed), tci-server-retire
-# <player> (delete a world and free its slot — what a player's own abandon /
-# disband does), tci-bundle.
+# players to ports: `sudo cat /var/lib/tci-server/registry.json`). A world
+# that started on the 1.0.25 jar with the gallery on admits the op at its own
+# door without a pass, as a PRIVILEGED VISITOR: in spectator, announced to the
+# run's players like anyone ("… is watching from the gallery"), never muted or
+# counted in a seat, kept through a closed gallery, the kill switch and the
+# visit length, unable to be hurt, to end the run or to keep the world up —
+# he leaves with the floor (the run's end, a closing, 20 s with none of its
+# players connected) — and his /gallery adds the operator view (the door's
+# counters, every visitor's camera). He acts as an op only by leaving
+# spectator on purpose (/gamemode): don't, inside somebody's run. A world
+# still running from before (or on an older jar) has the old door: on a
+# co-op floor a visitor who is not on the roster is forced into spectator,
+# but on a SOLO floor an op arrives as an ordinary survival player. Only the
+# OWNER's death ends a solo run: an op who dies on a visit does not take the
+# owner's world with him — and is not walked back to the lobby either (leave,
+# or /gamemode out of it). Switch to /gamemode spectator at once all the same
+# — a survival visitor is a second player inside somebody's solo run — and do
+# not linger: there a visitor keeps the world from spinning down (the
+# 30-minute idle kick applies to the op like anyone else). Root on the box
+# adds the module's own tools: tci-server-reset <player|hub> (wipe + reseed),
+# tci-server-retire <player> (delete a world and free its slot — what a
+# player's own abandon / disband does), tci-bundle, tci-gallery (Watching a
+# run) and tci-runs (Run history).
 #
 # Log in as `hub` with the YubiKey sk keys (users/server): the key is verified
 # on the CLIENT, so the box itself needs no YubiKey. hub's login password is the
@@ -594,7 +786,9 @@ in {
 
         hub.enable = true; # always-on front door (warden.enable follows hub.enable)
         # The lobby greets every joiner with clickable [Play solo] / [Co-op
-        # venture] / [Status]: on an open box nobody is there to explain /tci-hub.
+        # venture] / [Watch a run] (spectate below) / [Status], and with the
+        # solo candy's [ON] / [OFF] line (soloTerms below; it needs this key):
+        # on an open box nobody is there to explain /tci-hub.
         hub.greeting = true;
         # hub.portal and hub.lobbyBounds stay unset: both are coordinates in the
         # bundle's reception world and have to be measured in game. Until then
@@ -604,9 +798,21 @@ in {
 
         # OPEN DOORS. Empty hub.whitelist = the hub runs with its whitelist off:
         # anyone carrying the pack walks in. Empty players = anyone in the lobby
-        # may be provisioned a world. The WORLDS stay closed all the same: each
-        # instance whitelists only its owner, or its co-op group, by the uuid the
-        # hub authenticated — a stranger cannot walk into someone else's run.
+        # may be provisioned a world. The WORLDS stay closed to PLAYERS all the
+        # same — a stranger cannot play in someone else's run — and since the
+        # gallery (spectate below) they open only to watchers with a pass.
+        # Each instance still whitelists only its owner, or its co-op group, by
+        # the uuid the hub authenticated, and on a world that started on the
+        # 1.0.25 jar the DOOR is the jar's: at the configuration phase it admits
+        # the run's players by uuid, the op, and the holder of a 60-second
+        # visitor's pass the warden writes when /tci-hub spectate asks for one
+        # — nobody else, a direct connection to an open world port included
+        # ("Visit through the lobby's Viewing Gallery."). A pass holder only
+        # watches: spectator, can't touch, battle, trade or be hurt, and with
+        # quietVisitors (below) can't chat either. A world on an older jar
+        # keeps the plain whitelist door shut and is never listed. `sudo
+        # tci-gallery off` shuts every gallery door at once (header: Watching
+        # a run).
         # ops is the one name with authority anywhere (level 4 on the hub and in
         # every world, header: The op); it is Mojang-resolved when a unit starts
         # and an unresolvable name REFUSES that start, so spell it exactly.
@@ -621,7 +827,9 @@ in {
         clientGate = "pack";
 
         # Co-op: groups of up to four, formed in the lobby, on terms the group
-        # chooses before it signs — soul link, PvP, trading & battling.
+        # chooses before it signs — soul link, PvP, trading & battling, and
+        # from mod 1.0.24 Mom's Rare Candy (a contract filed before reads it as
+        # off and cannot add it).
         # coop.terms.reviveSeconds (120) and .starterBalls (30) stay at the
         # module defaults: the revive window of a group WITHOUT soul link, and
         # the fourth member's Poké Balls where the three starters run out.
@@ -630,8 +838,41 @@ in {
         coop.terms.enable = true;
         # NOT the group's soul link above. This switch is the FLEET-wide link
         # bus: it ties every run on the box into one shared fate and opens every
-        # world's whitelist to the whole registry — never on a public fleet.
+        # world's whitelist to the whole registry — never on a public fleet
+        # (and worldSettings below is refused with it, asserted).
         soulLink.enable = false;
+
+        # Mom's Rare Candy for a SOLO run (mod 1.0.24): /tci-hub candy on|off in
+        # the lobby, and the [ON] / [OFF] line on the greeting and at the desk.
+        # Mom then hands the player, with the Running Shoes, a Rare Candy that
+        # is never used up — one level a bite, never past the level cap, EVs
+        # banked as with any Rare Candy — and works only for its owner. Fixed
+        # per RUN: the hub sends the choice on its /start, and the warden
+        # records it only when that start BEGINS a run; a resumed run keeps
+        # what it began with, and the lobby says so. A group's candy is its
+        # fourth coop term instead. Off by default. Switch first, then restart
+        # the hub (header: ROLLING OUT) — until then the lobby has no
+        # /tci-hub candy.
+        soloTerms.enable = true;
+        # IN-WORLD SETTINGS (mod 1.0.25): /settings on every solo and co-op
+        # world — the difficulty (Peaceful behind a confirm, Easy, Normal or
+        # the standard Hard; the world stays hardcore), the death (the
+        # standard Classic, or KEEP WORLD: the fallen go to the lobby alive,
+        # the floor closes and the world is KEPT, and they re-queue to
+        # continue), seven Nuzlocke rules, five progression knobs (level cap,
+        # starting cap, wild levels, Mom's candy, Exp. Share) and the four
+        # office preferences (/my-office becomes their page). The solo owner,
+        # any roster member or the op changes them, anyone else reads; no
+        # vote — every change is announced to the world and journalled,
+        # applies at once and lasts for the run; the next run starts on the
+        # standard rules. The lobby labels a run on custom rules ("This run:
+        # custom rules — …") from the world's TCI_RULES.json, which the warden
+        # echoes. Worlds pick it up at their next start. Turning it OFF again
+        # is NOT an undo: each run keeps its files but from its world's next
+        # start they are ignored, with no word to its players — a KEEP WORLD
+        # run is back on the Classic death (a death wipes it), on Hard and on
+        # the fleet's rules — so only on an empty fleet or after telling them.
+        worldSettings.enable = true;
 
         # No operator in the loop. selfService: players end their own worlds
         # (/tci-hub abandon | coop leave | coop disband). reclaim: the warden
@@ -690,12 +931,21 @@ in {
           # The OWNER's death ends a solo run by itself: the world is condemned
           # at once and 8 s later — death screen clicked or not — the farewell
           # and the transfer back to the lobby begin; the next /tci-hub play is
-          # a fresh world. Only the owner's: a visitor who dies there (the op)
-          # ends nothing. (A group's run ends through its co-op session
-          # instead.)
+          # a fresh world. Only the owner's: a visitor who dies there (the op,
+          # on a world from before the gallery) ends nothing. That is the
+          # Classic death; a run whose players chose KEEP WORLD (/settings,
+          # above) is kept instead. (A group's run ends through its co-op
+          # session.)
           deathReturnSeconds = 8;
-          # No max-players override: the bundle ships 4 — the co-op cap — and
-          # the op bypasses the limit.
+          # No max-players override, and leave it so: the bundle ships 4 — the
+          # co-op cap — and with the gallery on the module renders
+          # max-players = 4 + 2 × spectate.maxVisitors (12) and
+          # hide-online-players = true (the server-list ping names nobody)
+          # into every world BEFORE these serverProperties, which would win
+          # over them: vanilla counts every connection at login, so the
+          # headroom is for the visitors, while the armed jar enforces the
+          # real caps (the run's own four, maxVisitors visitors). The op
+          # bypasses the limit.
         };
         hub.memory = "3G";
         # A cold world boot (3.5 GB copy + modded JVM + the install run)
@@ -721,14 +971,45 @@ in {
 
         openFirewall = true; # hub 25565 + worlds 25600-25629 (maxProvisioned)
         # No backups. A public run is hardcore and disposable — its own death
-        # wipes it — while the tarballs would sit on this same disk (up to 30
-        # worlds × 7 nightly copies of ~3.5 GB) and protect nothing against
-        # losing the box; the 03:30 sweep also save-offs LIVE worlds. If that
-        # ever changes, turn it on with a small backup.keep.
+        # wipes it, unless its players chose KEEP WORLD — while the tarballs
+        # would sit on this same disk (up to 30 worlds × 7 nightly copies of
+        # ~3.5 GB) and protect nothing against losing the box; the 03:30
+        # sweep also save-offs LIVE worlds. If that ever changes, turn it on
+        # with a small backup.keep. (The run ledger is no backup: it keeps
+        # what happened in each run, not the world.)
         backup.enable = false;
         # Per-unit cgroup/RSS CSV every 10 s — the numbers that decide whether
         # ten stays ten: /var/lib/tci-server-metrics/mem.csv
         metrics.memory.enable = true;
+
+        # THE VIEWING GALLERY (mod 1.0.25; header: Watching a run). Off by
+        # default on every fleet. Anyone in the lobby watches a run being
+        # played — /tci-hub spectate, or the greeting's [Watch a run] — through
+        # a 60-second pass the warden writes for the world's own door (OPEN
+        # DOORS above): a visitor spectates, cannot touch, battle, trade, be
+        # hurt or end the run, and never keeps a world up. maxVisitors (4 a
+        # world, the op not counted) and maxVisitMinutes (60 a visit; visitors
+        # are exempt from the idle kick) stay at the module defaults.
+        # quietVisitors is the module default too, stated because it is the
+        # policy on a box open to strangers: visitors watch in silence — no
+        # chat from them, the run's chat never reaches them (system lines
+        # do), no /msg /tell /w /me. The run's players can close their own
+        # gallery or show a visitor out (/gallery). To stop it fleet-wide:
+        # `sudo tci-gallery off` FIRST (passes refused, nothing listed, every
+        # visitor sent home at once; `tci-gallery on` reopens) — and only to
+        # remove it for good, then false here, switch, restart the hub. After
+        # the rollout `sudo tci-gallery status` must read ON (header: ROLLING
+        # OUT).
+        spectate.enable = true;
+        spectate.quietVisitors = true;
+        # THE RUN LEDGER (mod 1.0.25; header: Run history). ON BY DEFAULT on a
+        # fleet with the hub and the warden and without cagelocke, so this
+        # line changes nothing — it says so. Every run as one JSON record in
+        # runLedger.dir (left at /var/lib/tci-server-ledger: root's, 0700),
+        # read with `sudo tci-runs`; cala-reinstall wipes it, so tar it off
+        # first. Worlds start writing at their next start on the 1.0.25 jar;
+        # nothing from before is backfilled.
+        runLedger.enable = true;
       };
     };
 
