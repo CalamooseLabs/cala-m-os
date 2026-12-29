@@ -52,6 +52,13 @@
           mountPoint = "/mnt/acme";
           readOnly = true;
         }
+        {
+          proto = "virtiofs";
+          tag = "acmefamily";
+          source = "/var/lib/acme/plex.${cala-m-os.familyDomain}";
+          mountPoint = "/mnt/acme-family";
+          readOnly = true;
+        }
       ];
     };
     "torrent" = {
@@ -107,6 +114,7 @@ in {
   services.cala-certs = {
     enable = true;
     domain = cala-m-os.fqdn;
+    extraCerts = ["plex.${cala-m-os.familyDomain}"];
     inherit tokenPath;
   };
 }

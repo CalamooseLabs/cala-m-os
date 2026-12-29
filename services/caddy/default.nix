@@ -4,6 +4,12 @@
   ...
 }: let
   cfg = config.services.cala-caddy;
+  tlsDefault = {
+    cert = cfg.tlsCert;
+    key = cfg.tlsKey;
+  };
+  tlsFor = domain: lib.attrByPath [domain] tlsDefault cfg.tlsOverrides;
+  tlsFiles = lib.unique ([cfg.tlsCert cfg.tlsKey] ++ lib.concatMap (t: [t.cert t.key]) (lib.attrValues cfg.tlsOverrides));
 in {
   options.services.cala-caddy = {
     enable = lib.mkEnableOption "Caddy reverse proxy with Cala-M-OS TLS defaults";
@@ -30,6 +36,23 @@ in {
       default = "/mnt/acme/key.pem";
       description = "Path to the TLS private key served for every virtual host.";
     };
+
+    tlsOverrides = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.submodule {
+        options = {
+          cert = lib.mkOption {
+            type = lib.types.str;
+            description = "Path to this virtual host's TLS certificate.";
+          };
+          key = lib.mkOption {
+            type = lib.types.str;
+            description = "Path to this virtual host's TLS private key.";
+          };
+        };
+      });
+      default = {};
+      description = "Virtual hosts (a name in reverseProxies) that do not use tlsCert / tlsKey, e.g. a name in another domain.";
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -38,9 +61,9 @@ in {
       enable = true;
 
       virtualHosts =
-        builtins.mapAttrs (_domain: target: {
+        builtins.mapAttrs (domain: target: {
           extraConfig = ''
-            tls ${cfg.tlsCert} ${cfg.tlsKey}
+            tls ${(tlsFor domain).cert} ${(tlsFor domain).key}
 
             reverse_proxy ${target}
           '';
@@ -58,15 +81,15 @@ in {
       # them is NOT restarted — it would stay dead until someone starts it by
       # hand. Wait for the files (the mount itself is ordered via
       # RequiresMountsFor) before handing over to Caddy.
-      unitConfig.RequiresMountsFor = lib.unique [(builtins.dirOf cfg.tlsCert) (builtins.dirOf cfg.tlsKey)];
+      unitConfig.RequiresMountsFor = lib.unique (map builtins.dirOf tlsFiles);
       preStart = ''
         for _ in $(seq 1 120); do
-          if [ -s ${lib.escapeShellArg cfg.tlsCert} ] && [ -s ${lib.escapeShellArg cfg.tlsKey} ]; then
+          if ${lib.concatMapStringsSep " && " (f: "[ -s ${lib.escapeShellArg f} ]") tlsFiles}; then
             exit 0
           fi
           sleep 5
         done
-        echo "caddy: TLS files ${cfg.tlsCert} / ${cfg.tlsKey} still missing after 10 minutes" >&2
+        echo "caddy: TLS files ${lib.concatStringsSep " / " tlsFiles} still missing after 10 minutes" >&2
         exit 1
       '';
       serviceConfig = {

@@ -11,6 +11,9 @@
 
   # Lab Settings
   fqdn = "calamooselabs.com";
+  # The personal domain. Plex answers on plex.<familyDomain> next to plex.<fqdn>,
+  # with a certificate of its own (hosts/homelab/vms.nix, hosts/media).
+  familyDomain = "calamos.family";
   networking = {
     prefixLength = "26";
     network-name = "10-macvtap";
