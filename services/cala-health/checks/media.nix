@@ -57,8 +57,8 @@ in {
   };
 
   nas-mounts = {
-    description = "Movie and TV libraries and the Plex backup share are mounted";
-    script = common.mountsCheck ["/media/movies" "/media/tv-shows" "/mnt/backup"];
+    description = "Movie, TV and music libraries and the Plex backup share are mounted";
+    script = common.mountsCheck ["/media/movies" "/media/tv-shows" "/media/music" "/mnt/backup"];
   };
 
   backups = {

@@ -1,6 +1,7 @@
 {
   cala-m-os,
   inputs,
+  lib,
   pkgs,
   ...
 }: let
@@ -8,6 +9,20 @@
   # script defaults (data dir /var/lib/plex, backup /mnt/backup, plex:plex,
   # plex.service, :32400, retention 7) match this host, so no overrides needed.
   plexBackup = inputs.antlers.packages.${pkgs.stdenv.hostPlatform.system}.plex-backup;
+
+  # Plex only migrates its databases forward, so this server must never be older
+  # than the one that wrote the backup it restores (the old server ran 1.43.6).
+  # Version and hash are nixpkgs' own, from pkgs/by-name/pl/plexRaw/package.nix.
+  # Once the main nixpkgs pin has this version or a newer one, the pin's package is
+  # used by itself and `plexMinimum`, `plexRaw` and `services.plex.package` can go.
+  plexMinimum = "1.43.6.11212-fa660d0cd";
+  plexRaw = pkgs.plexRaw.overrideAttrs {
+    version = plexMinimum;
+    src = pkgs.fetchurl {
+      url = "https://downloads.plex.tv/plex-media-server-new/${plexMinimum}/debian/plexmediaserver_${plexMinimum}_amd64.deb";
+      sha256 = "0rfvw4gk6k78s5q6l0r8vyyd2mhccwk0y4a6gfml3lzrsdjwdz5z";
+    };
+  };
 in {
   imports = [
     inputs.antlers.nixosModules.antlers-scripts
@@ -17,6 +32,10 @@ in {
   services.plex = {
     enable = true;
     openFirewall = true;
+    package =
+      if lib.versionOlder pkgs.plexRaw.version plexMinimum
+      then pkgs.plex.override {inherit plexRaw;}
+      else pkgs.plex;
   };
 
   # The plex daemon runs as the dedicated `plex` user, which upstream adds to no
@@ -37,6 +56,11 @@ in {
     fsType = "nfs";
   };
 
+  fileSystems."/media/music" = {
+    device = "${cala-m-os.nfs.server}:${cala-m-os.nfs.media.music}";
+    fsType = "nfs";
+  };
+
   # nofail: a missing NAS must not wedge the guest's boot; plex-backup and the
   # first-boot plex-restore wait for the share via RequiresMountsFor instead.
   fileSystems."/mnt/backup" = {
@@ -49,10 +73,10 @@ in {
   # before the NFS library mounts are up and see /media/* empty. With "Empty
   # trash automatically after every scan" (Plex's default) a scan in that
   # window would purge the whole library from the database. The guard
-  # (services/nfs-guard) never lets Plex start without both library mounts, and
+  # (services/nfs-guard) never lets Plex start without every library mount, and
   # keeps retrying until the NAS is back (a power cut where the NAS boots after
   # this guest used to leave Plex "dependency failed" until someone restarted it).
-  services.cala-nfs-guard.services.plex = ["/media/movies" "/media/tv-shows"];
+  services.cala-nfs-guard.services.plex = ["/media/movies" "/media/tv-shows" "/media/music"];
 
   # Admin tooling: snapshot the server (plex-backup), and restore it after a
   # rebuild (plex-restore). Installed via the antlers scripts module.

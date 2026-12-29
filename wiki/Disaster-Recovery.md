@@ -212,7 +212,7 @@ Everything restored carries the paths the old server used. On the NixOS guests t
 
 | What | NixOS path | Where it is set |
 |------|------------|-----------------|
-| Plex library folders | `/media/movies`, `/media/tv-shows` | `modules/plex/configuration.nix` |
+| Plex library folders | `/media/movies`, `/media/tv-shows`, `/media/music` | `modules/plex/configuration.nix` |
 | *arr root folders (hardlink layout) | `/data/Movies`, `/data/TV-Shows` | `/data` = the NAS media root, `hosts/torrent/configuration.nix` |
 | qBittorrent save path | `/data/Downloads` (incomplete: `/data/Downloads/incomplete`) | `hosts/torrent/configuration.nix` |
 | Download client seen by the *arr apps | `10.200.200.2:8080`, user `admin`, the password in `qbit-password.age` | `modules/qbittorrent`, `hosts/torrent` |
