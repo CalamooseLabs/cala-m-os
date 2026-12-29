@@ -118,7 +118,7 @@
       radarr = "/mnt/Media Library/Backups/Radarr";
       sonarr = "/mnt/Media Library/Backups/Sonarr";
       prowlarr = "/mnt/Media Library/Backups/Prowlarr";
-      qbittorrent = "/mnt/Media Library/Backups/qBittorrent";
+      qbittorrent = "/mnt/Media Library/Backups/qbittorrent";
     };
   };
 }
