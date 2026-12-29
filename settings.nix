@@ -110,6 +110,7 @@
       downloads = "/mnt/Media Library/Downloads";
       movies = "/mnt/Media Library/Movies";
       tv-shows = "/mnt/Media Library/TV-Shows";
+      music = "/mnt/Media Library/Music";
       lancache = "/mnt/Media Library/Cache";
     };
     backup = {

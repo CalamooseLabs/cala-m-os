@@ -103,6 +103,7 @@ NFS server: `nfs.server = "nas.calamos.family"`.
 |-----|------|
 | `nfs.media.movies` | `/mnt/Media Library/Movies` |
 | `nfs.media.tv-shows` | `/mnt/Media Library/TV-Shows` |
+| `nfs.media.music` | `/mnt/Media Library/Music` |
 | `nfs.media.lancache` | `/mnt/Media Library/Cache` |
 | `nfs.backup.plex` | `/mnt/Media Library/Backups/Plex` |
 | `nfs.backup.radarr` | `/mnt/Media Library/Backups/Radarr` |
