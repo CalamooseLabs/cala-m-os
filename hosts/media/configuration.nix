@@ -41,6 +41,12 @@ in {
     enable = true;
     reverseProxies = {
       "plex.${cala-m-os.fqdn}" = "localhost:32400";
+      "plex.${cala-m-os.familyDomain}" = "localhost:32400";
+    };
+    # Not covered by the *.fqdn wildcard: its own certificate, shared in beside it.
+    tlsOverrides."plex.${cala-m-os.familyDomain}" = {
+      cert = "/mnt/acme-family/cert.pem";
+      key = "/mnt/acme-family/key.pem";
     };
   };
 

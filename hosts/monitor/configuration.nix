@@ -126,6 +126,7 @@
     (ping "Cameras VM" "Machines" ip.security)
 
     (https "Plex web (plex.${fqdn})" "Plex (media VM)" "https://plex.${fqdn}/identity" [])
+    (https "Plex web (plex.${cala-m-os.familyDomain})" "Plex (media VM)" "https://plex.${cala-m-os.familyDomain}/identity" [])
 
     (https "qBittorrent web (qbit.${fqdn})" "Torrent VM: qBittorrent, VPN, *arr" "https://qbit.${fqdn}/" [])
     {
