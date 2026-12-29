@@ -36,11 +36,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796606855,
-        "narHash": "sha256-flSQm9HDP21Vuti/u2U11IUvKblpBoiXlW562trB1Qs=",
+        "lastModified": 1798583882,
+        "narHash": "sha256-9nMtIICSptnoEzpK49337njBMG31i4bVCHucntqLPbQ=",
         "owner": "CalamooseLabs",
         "repo": "antlers",
-        "rev": "366c6994dda797533091b4a52176cc29f3480ab2",
+        "rev": "85186905b5a7b036cbee6841c50d5f49090023be",
         "type": "github"
       },
       "original": {
