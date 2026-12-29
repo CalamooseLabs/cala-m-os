@@ -16,6 +16,10 @@
       server = {
         port = 7878;
         bindaddress = "*";
+        # Caddy terminates TLS. Pinned off (env overrides config.xml) because a
+        # restored config.xml can bring back EnableSsl with a certificate path
+        # that only existed on the old server, and the app then dies at startup.
+        enablessl = false;
       };
     };
   };
