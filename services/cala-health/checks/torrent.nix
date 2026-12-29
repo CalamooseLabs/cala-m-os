@@ -161,9 +161,13 @@ in {
     description = "qBittorrent and *arr backups on the NAS are recent";
     script = common.allOf ([
         # qbittorrent-backup writes nothing while the client holds no torrents (by
-        # design: no empty archive over the real ones), which is normal here.
+        # design: no empty archive over the real ones), which is normal here. The
+        # folder itself is always there once qBittorrent has started, so a missing one
+        # means that this check and the backup look in the wrong place.
         ''
-          if ! find /var/lib/qbittorrent/qBittorrent/BT_backup -name '*.fastresume' 2>/dev/null | grep -q .; then
+          bt=/var/lib/qbittorrent/qBittorrent/data/BT_backup
+          [ -d "$bt" ] || { echo "qBittorrent: $bt is missing, so its torrents are not backed up"; exit 1; }
+          if ! find "$bt" -name '*.fastresume' 2>/dev/null | grep -q .; then
             echo "qBittorrent: no torrents, nothing to back up"; exit 0
           fi
           ${common.freshFileCheck {
