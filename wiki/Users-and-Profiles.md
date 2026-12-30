@@ -21,6 +21,7 @@ A **user profile** is a directory under `users/` that declares which [[modules|M
 | `server` | Headless server persona (`homelab`, `livedata`, `openreturn`, `quorumcall`, `media`, `torrent`, `security`, `vault`, `tci-cloud`, `tci-private`) |
 | `streamer` | Headless stream-box persona (`broadcast`): mailroom, multichat, chat-cards, cobblemon-overlay, plus btop, git and neovim for the SSH login (no `nh` / `rebuild-config`: rebuilds there are `sudo nixos-rebuild`). The host adds `nix-github-token` and `mailroom-tunnel` through `extra_user_modules` |
 | `webmaster` | Lean headless persona for the Internet-facing Hetzner boxes (`cala-web`, `broadcast-proxy`): agenix (for its options only; secrets are off on both), bash, btop, neovim, nh, openssh. No `yubikey` module and no `rebuild-config`: both boxes are deployed from devbox and have no `/etc/nixos` checkout. `broadcast-proxy` adds `mailroom-proxy` and `mailroom-tunnel` through `extra_user_modules` |
+| `kiosk` | A machine that shows one thing (`camera-monitor`): agenix (for its options only), bash, btop, neovim, nh, openssh. What it shows is a module the host adds through `extra_user_modules` |
 | `developer` | Headless TTY dev persona (`ai`) |
 | `void` | Minimal persona (`ephemeral`) |
 
@@ -137,6 +138,7 @@ This is where a profile adds groups, sudo, mounts, and host-network rules. Examp
 - **`hub`** — groups `wheel networkmanager personas`, NOPASSWD sudo, orders agenix after `basic.target`.
 - **`server`** — groups incl. `libvirtd kvm disk plugdev`, SSH `authorizedKeys.keyFiles` from `./public_keys/`.
 - **`webmaster`**: group `wheel`, the two YubiKey `sk-ssh-ed25519` public keys as `authorizedKeys.keyFiles`, and NOPASSWD sudo: a box without a secrets backend has no password to ask for, and a remote deploy (`nixos-rebuild --target-host … --sudo`) needs sudo without one.
+- **`kiosk`**: groups `wheel networkmanager`, the same two public keys and NOPASSWD sudo as `webmaster`, for updates from devbox.
 - **`debugger`** — hardware groups (`scanner lp input dialout render video`), NFS mount `/mnt/backups`, CIFS mount `/mnt/nkc` (creds from agenix `work_credentials`), opens TCP 8080/8000.
 
 ## Per-profile `home.nix`

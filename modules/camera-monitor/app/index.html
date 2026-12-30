@@ -1,0 +1,465 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Camera monitor</title>
+<style>
+  /* The house palette (modules/stylix, calamooselabs), a shade darker behind the pictures. */
+  :root {
+    color-scheme: dark;
+    --bg: #141414; --panel: #282828; --raised: #383838; --line: #4c4c4c;
+    --text: #eeeeee; --dim: #b8b8b8; --gold: #ffc24b; --red: #f43753; --green: #c9d05c;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #000; }
+  body { color: var(--text); font: 18px/1.4 Inter, sans-serif; overflow: hidden;
+    user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+  button { font: inherit; font-weight: 600; color: var(--text); background: var(--raised);
+    border: 0; border-radius: 12px; min-height: 48px; padding: 0 20px; }
+  button:active { background: var(--line); }
+  button:focus-visible, .pick:focus-visible { outline: 3px solid var(--gold); outline-offset: 2px; }
+  button.main { background: var(--gold); color: #1c1500; }
+  button.danger { background: var(--red); color: #fff; }
+  button:disabled { opacity: .4; }
+  [hidden] { display: none !important; }
+
+  #app { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+  #below { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  main { flex: 1; min-height: 0; }
+
+  /* checklist */
+  #choose { display: flex; flex-direction: column; }
+  #choose h1 { font-size: 30px; font-weight: 700; margin: 0; }
+  #choose header { padding: 24px 28px 14px; }
+  #choose p { margin: 4px 0 0; color: var(--dim); }
+  #list { flex: 1; overflow-y: auto; padding: 6px 28px 20px; display: grid; gap: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); align-content: start; }
+  .pick { display: flex; align-items: center; gap: 16px; text-align: left; font-weight: 500;
+    background: var(--panel); min-height: 104px; padding: 12px 18px 12px 12px; border: 2px solid transparent; }
+  .pick img, .pick .blank { width: 136px; height: 77px; flex: none; border-radius: 8px; background: #000; object-fit: cover; }
+  .pick .what { flex: 1; min-width: 0; }
+  .pick .name { font-size: 20px; overflow-wrap: anywhere; }
+  .pick .note { font-size: 15px; color: var(--gold); }
+  .pick .box { width: 34px; height: 34px; flex: none; border: 3px solid var(--dim); border-radius: 9px; }
+  .pick[aria-checked="true"] { border-color: var(--gold); }
+  .pick[aria-checked="true"] .box { background: var(--gold); border-color: var(--gold); }
+  .pick[aria-checked="true"] .box::after { content: ""; display: block; width: 9px; height: 17px;
+    margin: 2px auto 0; border: solid #1c1500; border-width: 0 4px 4px 0; transform: rotate(45deg); }
+  .waiting { grid-column: 1 / -1; padding: 60px 0; text-align: center; color: var(--dim); font-size: 21px; }
+
+  /* camera wall */
+  #tiles { display: grid; gap: 3px; background: #000; }
+  .tile { position: relative; min-width: 0; min-height: 0; background: #000; overflow: hidden; }
+  .tile video, .tile img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .tile .name { position: absolute; z-index: 1; left: 10px; top: 10px; padding: 3px 11px; border-radius: 8px;
+    background: rgba(0, 0, 0, .62); font-size: 16px; font-weight: 600; }
+  .tile .tag { position: absolute; right: 10px; top: 10px; padding: 3px 11px; border-radius: 8px;
+    background: var(--gold); color: #1c1500; font-size: 16px; font-weight: 700; }
+  .tile .trouble { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 4px; text-align: center; padding: 50px 16px 16px; background: rgba(0, 0, 0, .78); }
+  .tile .trouble b { font-size: 22px; }
+  .tile .trouble span { color: var(--dim); }
+  .tile.bad::after { content: ""; position: absolute; inset: 0; border: 4px solid var(--red); pointer-events: none; }
+  .tile.bad .trouble b { color: #ff8295; }
+
+  /* the strip under both */
+  footer { flex: none; display: flex; align-items: center; gap: 12px; padding: 8px 14px; background: var(--panel); }
+  footer .gap { flex: 1; }
+  footer .read { color: var(--dim); font-size: 17px; white-space: nowrap; }
+  footer .read.warn { color: var(--gold); font-weight: 700; }
+  footer .volume { display: flex; align-items: center; gap: 8px; }
+  footer .volume button { width: 52px; padding: 0; font-size: 26px; line-height: 1; }
+  footer .volume .read { min-width: 100px; text-align: center; }
+
+  #alarm { flex: none; display: flex; align-items: center; gap: 16px; background: var(--red); color: #fff;
+    padding: 10px 14px 10px 20px; font-weight: 600; }
+  #alarm div { flex: 1; }
+  #alarm button { background: #fff; color: #7a0018; }
+
+  /* The power menu. It covers everything but the alarm, which stays readable and touchable. */
+  #menu { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+    background: rgba(0, 0, 0, .72); }
+  #menu > div { width: min(440px, 90%); background: var(--panel); border-radius: 20px; padding: 24px; display: grid; gap: 14px; }
+  #menu button { min-height: 88px; font-size: 24px; }
+  #menu button small { display: block; font-size: 16px; font-weight: 500; }
+  #menu button.quiet { min-height: 60px; font-size: 20px; background: none; border: 2px solid var(--line); }
+
+  /* The panel's light is off behind this; a touch in the dark lands here and does nothing. */
+  #dark { position: fixed; inset: 0; z-index: 10; background: #000; cursor: none; }
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="alarm" role="alert" hidden><div></div><button data-do="silence">Silence</button></div>
+  <div id="below">
+  <main id="choose" hidden>
+    <header>
+      <h1>Which cameras do you want to watch?</h1>
+      <p>Tick as many as you like. You'll see and hear all of them.</p>
+    </header>
+    <div id="list" role="group" aria-label="Cameras"></div>
+  </main>
+  <main id="tiles" hidden></main>
+  <footer>
+    <button data-do="start" class="main" disabled hidden>Watch</button>
+    <button data-do="again" hidden>Change cameras</button>
+    <span class="gap"></span>
+    <span class="volume">
+      <button data-do="quieter" aria-label="Quieter">&minus;</button>
+      <span class="read" id="volume"></span>
+      <button data-do="louder" aria-label="Louder">+</button>
+    </span>
+    <span class="read" id="battery"></span>
+    <button data-do="menu">Power</button>
+  </footer>
+  <div id="menu" role="dialog" aria-label="Power" hidden>
+    <div>
+      <button data-do="dark" class="main">Screen off<small id="dark-note"></small></button>
+      <button data-do="poweroff" class="danger"><span id="off"></span><small id="off-note"></small></button>
+      <button data-do="cancel" class="quiet">Cancel</button>
+    </div>
+  </div>
+  </div>
+</div>
+<div id="dark" hidden></div>
+
+<script>
+"use strict";
+const $ = (selector, from = document) => from.querySelector(selector);
+const $$ = (selector, from = document) => [...from.querySelectorAll(selector)];
+const make = (tag, className, text) => {
+  const e = document.createElement(tag);
+  if (className) e.className = className;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const now = () => performance.now() / 1000;
+
+let state = null;          // what camera_monitor.py last said
+let cameras = new Map();   // id -> {id, name, state, hasMic, isMicEnabled}
+let listError = "starting";
+let ticked = null;         // Set of ids on the checklist
+let players = [];
+const startedAt = now();
+
+const post = (path, body = {}) =>
+  fetch("/api/" + path, {
+    method: "POST",
+    headers: { "x-camera-monitor": "1" },
+    body: JSON.stringify(body),
+  }).catch(() => {});
+
+// ---------- one camera: picture and sound over a WebSocket into MediaSource ----------
+//
+// The camera wall service sends one JSON message naming the codecs, then fragmented
+// MP4. A player counts as well only while the picture moves AND sound keeps being
+// decoded, so a frozen frame or a camera gone mute is a fault, not a quiet night.
+
+const FIRST_TRY = 30;   // the service probes a camera before its first frame
+const STALLED = 8;      // no progress for this long: connect again
+const SHOW_AFTER = 4;   // no progress for this long: say so on the tile
+const QUALITIES = ["medium", "high", "low"];
+
+class Player {
+  constructor(id) {
+    this.id = id;
+    this.tile = make("div", "tile");
+    this.name = make("div", "name");
+    this.tag = make("div", "tag");
+    this.trouble = make("div", "trouble");
+    this.trouble.append(make("b"), make("span"));
+    this.tile.append(this.name, this.tag, this.trouble);
+    this.qualities = [state.quality, ...QUALITIES.filter((q) => q !== state.quality)];
+    this.tries = 0;
+    this.lastGood = now();     // picture moving and sound as expected
+    this.everGood = false;
+    this.problem = "picture";
+    this.connect();
+  }
+
+  get camera() { return cameras.get(this.id); }
+  get title() { return this.camera?.name ?? "Camera"; }
+  // Unknown counts as "has sound", so silence is reported rather than assumed.
+  get expectsSound() { return this.camera ? this.camera.hasMic && this.camera.isMicEnabled : true; }
+
+  connect() {
+    this.close();
+    this.began = this.moved = this.heard = now();
+    this.position = 0; this.soundBytes = 0; this.hasSound = null; this.unsupported = false;
+    this.queue = [];
+    const video = this.video = make("video");
+    video.autoplay = true; video.playsInline = true;
+    video.onerror = () => this.again();
+    this.tile.prepend(video);
+    const media = this.media = new MediaSource();
+    this.url = video.src = URL.createObjectURL(media);
+    media.onsourceopen = () => {
+      if (this.media !== media || this.socket) return;
+      const quality = this.qualities[this.tries % this.qualities.length];
+      const socket = this.socket = new WebSocket(
+        state.server.replace(/^http/, "ws") + "/ws/live/" + encodeURIComponent(this.id) + "/" + quality);
+      socket.binaryType = "arraybuffer";
+      socket.onmessage = ({ data }) => {
+        if (this.socket !== socket) return;
+        if (typeof data !== "string") { this.queue.push(data); return this.feed(); }
+        const message = JSON.parse(data);
+        if (message.type === "init") this.open(message.mime); else this.again();
+      };
+      socket.onclose = () => { if (this.socket === socket) this.again(); };
+    };
+  }
+
+  open(mime) {
+    this.hasSound = /mp4a|opus/.test(mime);
+    // The service remembers for ten minutes when it could not find a camera's sound,
+    // but per quality: asking for another one makes it look again.
+    if (!this.hasSound && this.expectsSound && this.tries < this.qualities.length - 1) return this.again(true);
+    if (!MediaSource.isTypeSupported(mime)) { this.unsupported = true; return this.again(true); }
+    try {
+      this.buffer = this.media.addSourceBuffer(mime);
+      this.buffer.mode = "sequence";
+      this.buffer.onupdateend = () => { this.trim(); this.feed(); };
+      this.buffer.onerror = () => this.again();
+    } catch { return this.again(); }
+    this.feed();
+    this.video.play().catch(() => {});
+  }
+
+  feed() {
+    if (!this.buffer || this.buffer.updating || !this.queue.length) return;
+    try { this.buffer.appendBuffer(this.queue[0]); this.queue.shift(); }
+    catch (e) { if (e.name === "QuotaExceededError") this.trim(8); else this.again(); }
+  }
+
+  trim(keep = 30) {
+    if (!this.buffer || this.buffer.updating || !this.video.buffered.length) return;
+    const { buffered } = this.video, end = buffered.end(buffered.length - 1);
+    if (end - this.video.currentTime > 3) this.video.currentTime = end - 0.5; // stay live
+    if (end - buffered.start(0) > keep * 2) this.buffer.remove(0, end - keep);
+  }
+
+  // Connect again shortly; `other` moves on to the next quality first.
+  again(other = false) {
+    if (this.stopped || this.retry) return;
+    if (other) this.tries++;
+    const unsupported = this.unsupported;
+    this.close();
+    this.unsupported = unsupported;
+    // Straight on to the next quality; a pause after a round of them, or after a failure.
+    const wait = !other ? 2000 : this.tries % this.qualities.length ? 300 : 10000;
+    this.retry = setTimeout(() => { this.retry = 0; this.connect(); }, wait);
+  }
+
+  close() {
+    const { socket, video, url } = this;
+    this.socket = this.media = this.buffer = this.video = this.url = null;
+    this.queue = [];
+    if (socket) { socket.onclose = socket.onmessage = null; socket.close(); }
+    if (video) { video.onerror = null; video.remove(); video.removeAttribute("src"); video.load(); }
+    if (url) URL.revokeObjectURL(url);
+  }
+
+  stop() { this.stopped = true; clearTimeout(this.retry); this.close(); }
+
+  // Once a second: is it moving, is it heard, what does the tile say?
+  check() {
+    const t = now(), video = this.video;
+    if (video) {
+      if (video.currentTime > this.position + 0.01) { this.position = video.currentTime; this.moved = t; }
+      const bytes = video.webkitAudioDecodedByteCount;
+      if (bytes === undefined || bytes > this.soundBytes) { this.soundBytes = bytes ?? 0; this.heard = t; }
+      if (video.paused) video.play().catch(() => {});
+    }
+    const pictured = !!video && this.position > 0 && t - this.moved < SHOW_AFTER;
+    const heard = pictured && (!this.expectsSound || (this.hasSound && t - this.heard < SHOW_AFTER));
+    // After trouble, a second or two of leftovers from a dead stream is not a recovery.
+    if (!heard) this.goodSince = null;
+    else {
+      this.goodSince ??= t;
+      if (!this.shaky || t - this.goodSince >= 3) { this.lastGood = t; this.everGood = true; }
+    }
+    this.shaky = this.lastGood !== t;
+    this.problem = !pictured ? "picture" : !heard ? "sound" : null;
+
+    const patience = this.position > 0 ? STALLED : FIRST_TRY;
+    // Nothing at all, though connected: what the service remembers of this quality may be wrong.
+    if (video && t - this.moved > patience) this.again(!this.position && this.hasSound !== null);
+    // A picture without sound is still worth showing, so look for the sound less often.
+    else if (pictured && !heard && t - this.heard > (this.hasSound ? STALLED * 3 : 300)) this.again(true);
+
+    this.overdue = t - this.lastGood > (this.everGood ? state.alarmAfter : Math.max(state.alarmAfter, FIRST_TRY + 15));
+    this.draw(t);
+  }
+
+  why() {
+    if (listError === "network") return "The tablet has no Wi-Fi.";
+    if (listError === "server") return "The camera server isn't answering.";
+    if (listError === "console") return "The UniFi console isn't answering.";
+    if (!this.camera) return "UniFi no longer lists this camera.";
+    if (this.camera.state !== "CONNECTED") return "UniFi says this camera is disconnected.";
+    if (this.unsupported) return "This tablet can't play the camera's video format.";
+    return "";
+  }
+
+  draw(t) {
+    this.name.textContent = this.title;
+    this.tag.hidden = !(this.problem === "sound" || (this.problem === null && !this.expectsSound));
+    this.tag.textContent = this.problem === "sound" ? "No sound" : "Microphone off";
+    this.trouble.hidden = this.problem !== "picture";
+    const gone = Math.round(t - this.lastGood);
+    $("b", this.trouble).textContent = !this.everGood && !this.overdue ? "Connecting…"
+      : "No picture or sound for " + (gone < 120 ? gone + " seconds" : Math.floor(gone / 60) + " minutes");
+    $("span", this.trouble).textContent = this.why() + (this.everGood || this.overdue ? " Still trying." : "");
+    this.tile.classList.toggle("bad", this.overdue);
+  }
+
+  // What the alarm says. No numbers that change: a new text would be a new fault.
+  get fault() {
+    if (!this.overdue) return null;
+    return (this.problem === "sound" ? "No sound from " : "No picture or sound from ") + this.title + ".";
+  }
+}
+
+// ---------- the camera list ----------
+
+const REASONS = {
+  starting: "Looking for cameras…",
+  network: "No Wi-Fi yet. The cameras show up as soon as the tablet is connected.",
+  server: "The camera server isn't answering. Trying again…",
+  console: "The UniFi console isn't answering. Trying again…",
+  empty: "UniFi doesn't list any cameras. Trying again…",
+};
+
+async function listCameras() {
+  let error = "server", found = null;
+  try {
+    const body = await (await fetch("/api/cameras")).json();
+    error = body.error ?? null; found = body.cameras ?? null;
+  } catch { /* the program behind this page is restarting */ }
+  if (found) {
+    cameras = new Map(found.map((c) => [c.id, c]));
+    if (!found.length) error = "empty";
+  }
+  // Right after power-on nothing is wrong yet, it is only early.
+  listError = error && now() - startedAt < 20 && !cameras.size ? "starting" : error;
+  if (state && !state.watching) drawList();
+  setTimeout(listCameras, listError ? 3000 : 10000);
+}
+
+function drawList() {
+  const list = $("#list");
+  if (ticked === null && cameras.size) ticked = new Set(state.last.filter((id) => cameras.has(id)));
+  if (!cameras.size) {
+    list.replaceChildren(make("div", "waiting", REASONS[listError] ?? REASONS.starting));
+  } else {
+    const have = new Map($$(".pick", list).map((e) => [e.dataset.id, e]));
+    list.replaceChildren(...[...cameras.values()].map((c) => have.get(c.id) ?? newPick(c.id)));
+    for (const row of $$(".pick", list)) {
+      const c = cameras.get(row.dataset.id);
+      row.setAttribute("aria-checked", ticked.has(c.id));
+      $(".name", row).textContent = c.name;
+      $(".note", row).textContent = c.state !== "CONNECTED" ? "Disconnected"
+        : !c.hasMic ? "Has no microphone" : !c.isMicEnabled ? "Microphone is off in UniFi" : "";
+    }
+  }
+  const count = ticked?.size ?? 0, start = $("[data-do=start]");
+  start.disabled = !count;
+  start.textContent = count > 1 ? `Watch ${count} cameras` : count ? "Watch 1 camera" : "Tick a camera to start";
+}
+
+function newPick(id) {
+  const row = make("button", "pick"), what = make("span", "what"), image = make("img");
+  row.dataset.id = id;
+  row.setAttribute("role", "checkbox");
+  image.alt = "";
+  image.onerror = () => image.replaceWith(make("span", "blank"));
+  image.src = state.server + "/snapshot/" + encodeURIComponent(id) + "?highQuality=false";
+  what.append(make("div", "name"), make("div", "note"));
+  row.append(image, what, make("span", "box"));
+  row.onclick = () => { ticked.has(id) ? ticked.delete(id) : ticked.add(id); drawList(); };
+  return row;
+}
+
+// ---------- the wall ----------
+
+function layOut() {
+  const box = $("#tiles"), n = players.length;
+  if (!n || !box.clientWidth) return;
+  let best = { size: 0, columns: 1 };
+  for (let columns = 1; columns <= n; columns++) {
+    const size = Math.min(box.clientWidth / columns, (box.clientHeight / Math.ceil(n / columns)) * 16 / 9);
+    if (size > best.size) best = { size, columns };
+  }
+  box.style.gridTemplateColumns = `repeat(${best.columns}, 1fr)`;
+  box.style.gridAutoRows = "1fr";
+}
+new ResizeObserver(layOut).observe($("#tiles"));
+
+function showWatching() {
+  const wanted = state.watching ?? [];
+  if (wanted.join() === players.map((p) => p.id).join()) return;
+  players.forEach((p) => p.stop());
+  players = wanted.map((id) => new Player(id));
+  $("#tiles").replaceChildren(...players.map((p) => p.tile));
+  layOut();
+  if (!wanted.length) { ticked = null; $("#list").replaceChildren(); }
+}
+
+setInterval(() => players.forEach((p) => p.check()), 1000);
+setInterval(() => {
+  const faults = {};
+  for (const p of players) if (p.fault) faults[p.id] = p.fault;
+  // All cameras gone for one reason is one message, not one per camera.
+  if (players.length > 1 && Object.keys(faults).length === players.length && ["network", "server", "console"].includes(listError)) {
+    return post("beat", { faults: { all: "No picture or sound from any camera. " + players[0].why() } });
+  }
+  post("beat", { faults });
+}, 2000);
+
+// ---------- what camera_monitor.py says, and what it is asked ----------
+
+function draw() {
+  document.documentElement.style.zoom = state.scale;
+  $("#choose").hidden = !!state.watching;
+  $("#tiles").hidden = !state.watching;
+  $("[data-do=start]").hidden = !!state.watching;
+  $("[data-do=again]").hidden = !state.watching;
+  $("#dark").hidden = state.screen;
+  $("#menu").hidden = !state.menu;
+  if (!state.menu) $("#off").textContent = "Power off";
+  $("#dark-note").textContent = state.watching ? "You still hear the cameras" : "";
+  $("#off-note").textContent = state.watching ? "The cameras and their sound stop" : "";
+  const faults = Object.values(state.faults);
+  $("#alarm").hidden = !faults.length;
+  $("#alarm div").textContent = faults.join(" ");
+  $("[data-do=silence]").hidden = state.silenced;
+  const { volume, battery } = state;
+  $("#volume").textContent = volume === null ? "No speaker" : volume === 0 ? "Sound off" : `Sound ${volume}%`;
+  $("#volume").classList.toggle("warn", !volume);
+  $("#battery").textContent = battery ? `Battery ${battery.percent}%` + (battery.charging ? ", plugged in" : "") : "";
+  $("#battery").classList.toggle("warn", !!battery && !battery.charging && battery.percent <= 30);
+  showWatching();
+  if (!state.watching) drawList();
+}
+
+const actions = {
+  start: () => post("watch", { ids: [...cameras.keys()].filter((id) => ticked.has(id)) }),
+  again: () => post("watch", { ids: null }),
+  louder: () => post("volume", { up: true }),
+  quieter: () => post("volume", { up: false }),
+  menu: () => post("menu", { open: true }),
+  cancel: () => post("menu", { open: false }),
+  dark: () => post("screen-off"),
+  silence: () => post("silence"),
+  poweroff: () => { $("#off").textContent = "Turning off…"; post("poweroff"); },
+};
+document.addEventListener("click", (e) => actions[e.target.closest("[data-do]")?.dataset.do]?.());
+document.addEventListener("contextmenu", (e) => e.preventDefault());
+
+const events = new EventSource("/api/events");
+events.onmessage = ({ data }) => { state = JSON.parse(data); draw(); };
+listCameras();
+</script>
+</body>
+</html>

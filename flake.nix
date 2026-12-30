@@ -253,6 +253,7 @@
       openreturn = mkSystem "openreturn" {};
       livedata = mkSystem "livedata" {};
       ai = mkSystem "ai" {};
+      camera-monitor = mkSystem "camera-monitor" {};
 
       # The Cobblemon Initiative dedicated servers.
       # tci-cloud   — Hetzner Cloud (US), the PUBLIC fleet: open hub, solo or co-op.

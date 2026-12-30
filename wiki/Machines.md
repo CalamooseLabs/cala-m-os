@@ -39,6 +39,7 @@ flowchart TD
 | `HETZNER-CLOUD` | Hetzner Cloud CCX (AMD KVM guest, x86; `tci-cloud`)             | —          | —          | — (hetzner-cloud module)                | no                |
 | `MS-01`       | Minisforum MS-01                                                  | —          | —          | —                                       | no                |
 | `MS-02`       | Minisforum MS-02 + RTX Pro 4000                                   | nvidia-gpu | —          | —                                       | no                |
+| `SURFACE-GO-3` | Microsoft Surface Go 3 (`camera-monitor`): 10.5" touch, UHD 615 | —     | —          | — (its Surface modules compile a whole kernel) | no                |
 | `TCI-LOCAL`   | The Cobblemon Initiative LAN box (`tci-private`)                   | —          | —          | —                                       | no                |
 | `TRX50-SAGE`  | ASUS Pro WS TRX50-Sage, Threadripper 7960X, RTX PRO 4000 Blackwell + RX 9060 (`broadcast`) | nvidia-gpu, amd-gpu | — | —                         | no                |
 | `ZIMA`        | Zima Board 2                                                      | —          | —          | —                                       | no                |

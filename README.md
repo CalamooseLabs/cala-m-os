@@ -98,6 +98,7 @@ the nixpkgs version, not the label).
 | `simple` | Framework 13 | `basic` | `1.0.0` | Minimal desktop setup |
 | `ai` | Zima | `developer` | `0.0.1-alpha` | Headless TTY dev box (impermanent root) — runs background Claude sessions |
 | `ephemeral` | Zima | `void` | `0.0.1-beta` | Throwaway lab machine — impermanent root |
+| `camera-monitor` | Microsoft Surface Go 3 | `kiosk` | `0.1.0-alpha` | Touch tablet that shows and plays the UniFi cameras ticked at boot |
 | `tci-cloud` | Hetzner Cloud CCX33 (x86 VM) | `server` | `2.0.0` | The Cobblemon Initiative public multiplayer fleet — open (no whitelist) at 5.78.214.170: solo worlds and co-op groups of up to four on terms they choose, up to 10 worlds at once and 30 on disk (a world is protected for 30 days after its last use, so about thirty owners can hold a live run at a time — after that a newcomer is told the building is full), no operator in the loop; online (Proton Pass) secrets; builds its own game bundle from the flake input; first installed from devbox with nixos-anywhere, then rebuilds itself or from devbox |
 | `tci-private` | TCI-LOCAL | `server` | `1.0.0` | The Cobblemon Initiative soul-link fleet — LAN box |
 | `cala-web` | Hetzner Cloud CPX02 (x86_64 VM) | `webmaster` | `1.0.0` | Public web server — Caddy auto-HTTPS for every site under `hosts/cala-web/sites/` |
