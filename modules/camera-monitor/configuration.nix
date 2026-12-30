@@ -1,8 +1,8 @@
 # camera-monitor — turns a touch-screen machine into a camera monitor and nothing else.
 #
 # It boots into a checklist of the UniFi Protect cameras, then shows the ticked ones side
-# by side and plays all of their sound. A press of the power button turns the screen off
-# and leaves the sound on; holding it for a second asks whether to turn the machine off.
+# by side and plays all of their sound. The power button opens a menu: Screen off (the
+# sound stays on), Power off or Cancel. With the screen off it only brings the screen back.
 #
 #   greetd → cage → camera-monitor (./app/camera_monitor.py) → Chromium (./app/index.html)
 #                         │                                        │
@@ -19,8 +19,8 @@
 # seconds, a lost network, server or console, a missing speaker, a page that stopped, a
 # battery at 15% and falling. It keeps trying and goes quiet once all is well.
 #
-# On the machine: `journalctl -t greetd -t camera-monitor -b` for what it did, and
-# `sudo evtest` on "Intel HID 5 button array" to see the power button's press and release.
+# On the machine: `journalctl -t greetd -t camera-monitor -b` for what it did, every press
+# of the power button included.
 {
   config,
   lib,
@@ -133,6 +133,5 @@ in {
 
     hardware.graphics.enable = true;
     fonts.packages = [pkgs.inter];
-    environment.systemPackages = [pkgs.evtest];
   };
 }

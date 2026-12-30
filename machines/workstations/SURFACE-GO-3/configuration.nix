@@ -11,20 +11,11 @@
 #
 # Firmware menu (UEFI): hold volume up, press power, let go of volume up at the logo.
 # Secure Boot has to be off. Boot from USB: hold volume down, press power.
-{
-  config,
-  pkgs,
-  ...
-}: {
+{pkgs, ...}: {
   imports = [
     # Hardware Config
     ./hardware-configuration.nix
     ./disko.nix
-  ];
-
-  # So that holding the power button can be told from pressing it (see the file).
-  boot.extraModulePackages = [
-    (config.boot.kernelPackages.callPackage ./intel-hid {})
   ];
 
   # H.264 decoding on the graphics chip.

@@ -21,11 +21,9 @@
 # ── Check on the tablet, once ────────────────────────────────────────────────────────
 #   - Every camera is on the checklist. If it says that the camera server isn't
 #     answering, let the tablet's network reach the `security` guest on tcp 8460.
-#   - Press power: dark, and the sound goes on. Press again: the picture is back.
-#   - Hold power for a second: it asks. If a quick press asks too, once, and later ones
-#     only switch the screen, the firmware doesn't say when the button is let go: then
-#     only presses work, and the Power button on the screen asks about turning off.
-#     `sudo evtest` on "Intel HID 5 button array" shows it (no value 0 when you let go).
+#   - Press power: a menu with Screen off, Power off and Cancel. Screen off: dark, and the
+#     sound goes on. Press power again: the picture is back. If the button does nothing,
+#     the Power button on the screen opens the same menu.
 #   - Switch the Wi-Fi access point or a camera off: within half a minute it sounds.
 # Holding power for about 20 seconds is the firmware's own forced shutdown. No software
 # can ask first or stop it.

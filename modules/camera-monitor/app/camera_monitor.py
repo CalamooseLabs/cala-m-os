@@ -30,10 +30,8 @@ EV_KEY = 1
 KEY_VOLUMEDOWN, KEY_VOLUMEUP, KEY_POWER = 114, 115, 116
 INPUT_EVENT = struct.Struct("llHHi")
 
-HOLD_SECONDS = 1.0  # holding the power button this long asks about turning off
-SETTLE_SECONDS = 0.08  # one press can arrive on two input devices a moment apart
-LATE_RELEASE = 0.02  # let go and pressed again faster than any finger can
-PROMPT_SECONDS = 30  # an unanswered question closes itself
+SAME_PUSH = 0.25  # one push can arrive on two input devices a moment apart
+MENU_SECONDS = 15  # the power menu closes itself, so it never covers the cameras for long
 VOLUME_STEP = 5
 VOLUME_FLOOR = 10  # quiet, never silent: the alarm uses the same speaker
 BEAT_LOST = 15  # the page reports every 2 s
@@ -67,66 +65,21 @@ class Settings:
 
 
 class PowerButton:
-    """Turns raw KEY_POWER transitions into one "press" or one "hold".
+    """Turns KEY_POWER events from any number of devices into one press per push.
 
-    feed() takes transitions from any number of devices, tick() is called often, and
-    both return "press", "hold" or None. A press counts once the button has stayed up
-    for SETTLE_SECONDS, so the same push seen by two devices stays one push. A hold
-    counts while the button is still down; letting go afterwards does nothing.
-
-    If the machine never says that the button was let go, the driver makes up for it
-    just before the next press. From then on every push is a press, at once: that keeps
-    the screen switch working, and the question is still on the screen's own button.
-    The first real release brings holding back.
+    Only going down counts. The Surface Go 3's driver (intel-hid) reports every push as
+    an instant tap, so how long the button is held is not known, and nothing here asks.
     """
 
     def __init__(self):
-        self.down = set()
-        self.since = None
-        self.released = None
-        self.released_by = None
-        self.held = False
-        self.no_release = False
+        self.pressed = -math.inf
 
-    def feed(self, device, pressed, now):
-        if pressed:
-            if self.released_by == device and now - self.released < LATE_RELEASE:
-                if not self.no_release:
-                    log("this power button never says that it was let go; only presses work")
-                self.no_release = True
-            if self.no_release:
-                self.down, self.since = set(), None
-                self.released, self.released_by = None, None
-                return "press"
-            self.down.add(device)
-            if self.since is None:
-                self.since, self.held = now, False
-            self.released, self.released_by = None, None
-        else:
-            self.down.discard(device)
-            if self.no_release or (not self.down and self.since is not None):
-                self.released, self.released_by = now, device
-        return self.tick(now)
-
-    def forget(self, device, now):
-        """The device went away; whatever it was holding down is let go."""
-        if device in self.down:
-            self.feed(device, False, now)
-
-    def tick(self, now):
-        if self.no_release and self.released is not None and now - self.released >= SETTLE_SECONDS:
-            self.no_release = False  # nothing was pressed right after it: a real one
-            self.released, self.released_by = None, None
-        if self.since is None:
-            return None
-        if self.down and not self.held and now - self.since >= HOLD_SECONDS:
-            self.held = True
-            return "hold"
-        if self.released is not None and now - self.released >= SETTLE_SECONDS:
-            held, self.since = self.held, None
-            self.released, self.released_by = None, None
-            return None if held else "press"
-        return None
+    def feed(self, value, now):
+        """Whether this event is a new press (value: 1 down, 0 up, 2 repeating)."""
+        if value != 1 or now - self.pressed < SAME_PUSH:
+            return False
+        self.pressed = now
+        return True
 
 
 def has_key(capabilities, code):
@@ -171,7 +124,6 @@ class Buttons(threading.Thread):
             ready, _, _ = select.select(list(names), [], [], 0.05)
             for fd in ready:
                 self.read(names[fd], fd)
-            self.act(self.power.tick(time.monotonic()))
 
     def read(self, name, fd):
         try:
@@ -183,20 +135,16 @@ class Buttons(threading.Thread):
         if not data:
             os.close(fd)
             del self.open[name]
-            self.power.forget(name, time.monotonic())
             return
         for _, _, kind, code, value in INPUT_EVENT.iter_unpack(data):
             if kind != EV_KEY:
                 continue
-            if code == KEY_POWER and value in (0, 1):
-                self.act(self.power.feed(name, value == 1, time.monotonic()))
+            if code == KEY_POWER:
+                if self.power.feed(value, time.monotonic()):
+                    log("power button pressed")
+                    self.on_power()
             elif code in (KEY_VOLUMEUP, KEY_VOLUMEDOWN) and value in (1, 2):
                 self.on_volume(VOLUME_STEP if code == KEY_VOLUMEUP else -VOLUME_STEP)
-
-    def act(self, what):
-        if what:
-            log(f"power button: {what}")
-            self.on_power(what)
 
 
 class Panel:
@@ -319,7 +267,7 @@ class Monitor:
         self.changed = threading.Condition(threading.RLock())
         self.version = 0
         self.screen = True
-        self.prompt_until = None
+        self.menu_until = None
         self.watching = self.load(settings.run_dir / "watching.json")
         self.battery = None
         self.volume = None
@@ -366,7 +314,7 @@ class Monitor:
                 "alarmAfter": self.settings.alarm_after,
                 "scale": self.settings.scale,
                 "screen": self.screen,
-                "prompt": self.prompt_until is not None,
+                "menu": self.menu_until is not None,
                 "watching": self.watching,
                 "last": self.load(self.settings.state_dir / "last.json") or [],
                 "battery": self.battery,
@@ -396,23 +344,25 @@ class Monitor:
 
     # -- what people do
 
-    def power(self, what):
+    def power(self):
+        """The power button: a dark screen comes back, a lit one gets the menu or loses it."""
         with self.changed:
-            if what == "hold":
-                self.dark_before_alarm = False
-                self.ask_poweroff(True)
-            elif self.prompt_until is not None:
-                self.ask_poweroff(False)
+            if self.screen:
+                self.show_menu(self.menu_until is None)
             else:
-                self.dark_before_alarm = False
-                self.set_screen(not self.screen)
-
-    def ask_poweroff(self, asking):
-        with self.changed:
-            self.prompt_until = self.clock() + PROMPT_SECONDS if asking else None
-            if asking and not self.screen:
                 self.set_screen(True)
+
+    def show_menu(self, show):
+        with self.changed:
+            if show:
+                self.dark_before_alarm = False  # somebody is here and will say
+            self.menu_until = self.clock() + MENU_SECONDS if show else None
             self.touch()
+
+    def screen_off(self):
+        with self.changed:
+            self.show_menu(False)
+            self.set_screen(False)
 
     def change_volume(self, delta):
         self.speaker.change(delta)
@@ -477,8 +427,8 @@ class Monitor:
                 self.battery = battery
                 self.touch()
             now = self.clock()
-            if self.prompt_until is not None and now > self.prompt_until:
-                self.ask_poweroff(False)
+            if self.menu_until is not None and now > self.menu_until:
+                self.show_menu(False)
             faults = set(self.faults())
             self.silenced &= faults  # a fault that comes back is heard again
             if faults - self.silenced:
@@ -574,11 +524,10 @@ class Handler(BaseHTTPRequestHandler):
                 m.watch([str(i) for i in body["ids"]] if body["ids"] else None)
             elif self.path == "/api/volume":
                 m.change_volume(VOLUME_STEP * (1 if body["up"] else -1))
-            elif self.path == "/api/prompt":
-                m.ask_poweroff(bool(body["open"]))
+            elif self.path == "/api/menu":
+                m.show_menu(bool(body["open"]))
             elif self.path == "/api/screen-off":
-                m.ask_poweroff(False)
-                m.set_screen(False)
+                m.screen_off()
             elif self.path == "/api/silence":
                 m.silence()
             elif self.path == "/api/poweroff":

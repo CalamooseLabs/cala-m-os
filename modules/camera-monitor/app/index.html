@@ -25,6 +25,7 @@
   [hidden] { display: none !important; }
 
   #app { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+  #below { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
   main { flex: 1; min-height: 0; }
 
   /* checklist */
@@ -76,12 +77,13 @@
   #alarm div { flex: 1; }
   #alarm button { background: #fff; color: #7a0018; }
 
-  #ask { position: fixed; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
+  /* The power menu. It covers everything but the alarm, which stays readable and touchable. */
+  #menu { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center;
     background: rgba(0, 0, 0, .72); }
-  #ask > div { width: min(520px, 90vw); background: var(--panel); border-radius: 20px; padding: 28px; display: grid; gap: 14px; }
-  #ask h2 { margin: 0; font-size: 26px; }
-  #ask p { margin: 0 0 6px; color: var(--dim); }
-  #ask button { min-height: 64px; font-size: 20px; }
+  #menu > div { width: min(440px, 90%); background: var(--panel); border-radius: 20px; padding: 24px; display: grid; gap: 14px; }
+  #menu button { min-height: 88px; font-size: 24px; }
+  #menu button small { display: block; font-size: 16px; font-weight: 500; }
+  #menu button.quiet { min-height: 60px; font-size: 20px; background: none; border: 2px solid var(--line); }
 
   /* The panel's light is off behind this; a touch in the dark lands here and does nothing. */
   #dark { position: fixed; inset: 0; z-index: 10; background: #000; cursor: none; }
@@ -90,6 +92,7 @@
 <body>
 <div id="app">
   <div id="alarm" role="alert" hidden><div></div><button data-do="silence">Silence</button></div>
+  <div id="below">
   <main id="choose" hidden>
     <header>
       <h1>Which cameras do you want to watch?</h1>
@@ -108,17 +111,15 @@
       <button data-do="louder" aria-label="Louder">+</button>
     </span>
     <span class="read" id="battery"></span>
-    <button data-do="ask">Power</button>
+    <button data-do="menu">Power</button>
   </footer>
-</div>
-
-<div id="ask" role="dialog" aria-modal="true" aria-labelledby="ask-title" hidden>
-  <div>
-    <h2 id="ask-title">Turn off the tablet?</h2>
-    <p id="ask-note"></p>
-    <button data-do="poweroff" class="danger">Turn off</button>
-    <button data-do="dark">Only turn off the screen</button>
-    <button data-do="stay" class="main">Keep it on</button>
+  <div id="menu" role="dialog" aria-label="Power" hidden>
+    <div>
+      <button data-do="dark" class="main">Screen off<small id="dark-note"></small></button>
+      <button data-do="poweroff" class="danger"><span id="off"></span><small id="off-note"></small></button>
+      <button data-do="cancel" class="quiet">Cancel</button>
+    </div>
+  </div>
   </div>
 </div>
 <div id="dark" hidden></div>
@@ -425,8 +426,10 @@ function draw() {
   $("[data-do=start]").hidden = !!state.watching;
   $("[data-do=again]").hidden = !state.watching;
   $("#dark").hidden = state.screen;
-  $("#ask").hidden = !state.prompt;
-  $("#ask-note").textContent = state.watching ? "The cameras and their sound stop." : "";
+  $("#menu").hidden = !state.menu;
+  if (!state.menu) $("#off").textContent = "Power off";
+  $("#dark-note").textContent = state.watching ? "You still hear the cameras" : "";
+  $("#off-note").textContent = state.watching ? "The cameras and their sound stop" : "";
   const faults = Object.values(state.faults);
   $("#alarm").hidden = !faults.length;
   $("#alarm div").textContent = faults.join(" ");
@@ -445,11 +448,11 @@ const actions = {
   again: () => post("watch", { ids: null }),
   louder: () => post("volume", { up: true }),
   quieter: () => post("volume", { up: false }),
-  ask: () => post("prompt", { open: true }),
-  stay: () => post("prompt", { open: false }),
+  menu: () => post("menu", { open: true }),
+  cancel: () => post("menu", { open: false }),
   dark: () => post("screen-off"),
   silence: () => post("silence"),
-  poweroff: () => { $("#ask-title").textContent = "Turning off…"; post("poweroff"); },
+  poweroff: () => { $("#off").textContent = "Turning off…"; post("poweroff"); },
 };
 document.addEventListener("click", (e) => actions[e.target.closest("[data-do]")?.dataset.do]?.());
 document.addEventListener("contextmenu", (e) => e.preventDefault());

@@ -8,50 +8,22 @@ import camera_monitor as cm
 
 
 class PowerButton(unittest.TestCase):
-    def play(self, *steps):
-        """Each step is (time, device, pressed), or (time,) for a tick. What came out, in order."""
+    def play(self, *events):
+        """Each event is (time, value). When a press came out."""
         button = cm.PowerButton()
-        out = [button.tick(s[0]) if len(s) == 1 else button.feed(s[1], s[2], s[0]) for s in steps]
-        return [o for o in out if o]
+        return [t for t, value in events if button.feed(value, t)]
 
-    def test_press(self):
-        self.assertEqual(self.play((0, "a", True), (0.2, "a", False), (0.21,), (0.4,), (5,)), ["press"])
+    def test_a_press_counts_when_the_button_goes_down(self):
+        self.assertEqual(self.play((0, 1), (0.2, 0), (3, 1), (3.1, 0)), [0, 3])
 
-    def test_instant_tap_from_a_driver_without_releases(self):
-        self.assertEqual(self.play((0, "a", True), (0, "a", False), (0.1,)), ["press"])
+    def test_instant_tap_from_the_surface_driver(self):
+        self.assertEqual(self.play((0, 1), (0, 0), (1, 1), (1, 0)), [0, 1])
 
-    def test_hold_fires_while_down_and_only_once(self):
-        self.assertEqual(self.play((0, "a", True), (0.9,)), [])
-        self.assertEqual(self.play((0, "a", True), (1.0,), (2.0,), (3, "a", False), (3.2,)), ["hold"])
+    def test_holding_is_one_press(self):
+        self.assertEqual(self.play((0, 1), (0.3, 2), (0.4, 2), (2, 2), (2.1, 0)), [0])
 
     def test_one_push_on_two_devices_is_one_press(self):
-        self.assertEqual(
-            self.play((0, "a", True), (0, "a", False), (0.02, "b", True), (0.3, "b", False), (0.5,)), ["press"]
-        )
-        self.assertEqual(self.play((0, "a", True), (0, "a", False), (0.02, "b", True), (1.0,), (2, "b", False)), ["hold"])
-
-    def test_two_presses(self):
-        self.assertEqual(
-            self.play((0, "a", True), (0.1, "a", False), (0.3,), (0.4, "a", True), (0.5, "a", False), (0.7,)),
-            ["press", "press"],
-        )
-
-    def test_a_button_that_never_says_it_was_let_go(self):
-        # Every push is only a press; the driver releases the last one right before it.
-        push = lambda t: ((t, "a", False), (t + 0.001, "a", True), (t + 1.5,))
-        self.assertEqual(self.play((0, "a", True), (1.1,), *push(5), *push(9), *push(13)), ["hold"] + ["press"] * 3)
-        self.assertEqual(self.play((0, "a", True), (0.3,), *push(0.5), *push(9)), ["press", "press"])
-
-    def test_a_real_release_brings_holding_back(self):
-        late = ((0, "a", True), (1.1,), (5, "a", False), (5.001, "a", True), (5.2, "a", False), (5.4,))
-        self.assertEqual(self.play(*late, (8, "a", True), (9.1,), (10, "a", False), (10.2,)), ["hold", "press", "hold"])
-
-    def test_unplugged_while_held(self):
-        button = cm.PowerButton()
-        button.feed("a", True, 0)
-        button.forget("a", 0.2)
-        self.assertEqual(button.tick(5), "press")
-        self.assertIsNone(button.tick(9))
+        self.assertEqual(self.play((0, 1), (0, 0), (0.02, 1), (0.3, 0)), [0])
 
 
 class Reading(unittest.TestCase):
@@ -130,30 +102,63 @@ class Monitor(unittest.TestCase):
         self.now += seconds
         return self.monitor.tick()
 
-    def test_press_switches_only_the_light(self):
+    def menu(self):
+        return self.monitor.snapshot()["menu"]
+
+    def test_press_opens_the_menu_and_a_dark_screen_only_comes_back(self):
         self.monitor.watch(["a"])
-        self.monitor.power("press")
+        self.monitor.power()
+        self.assertTrue(self.menu())
+        self.assertTrue(self.hardware.on)
+        self.monitor.screen_off()
+        self.assertFalse(self.menu())
         self.assertFalse(self.hardware.on)
         self.assertEqual(self.monitor.watching, ["a"])
-        self.monitor.power("press")
+        self.monitor.power()
         self.assertTrue(self.hardware.on)
+        self.assertFalse(self.menu())
 
-    def test_hold_asks_and_never_turns_off_by_itself(self):
-        self.monitor.power("press")
-        self.monitor.power("hold")
+    def test_menu_closes_by_itself_or_with_another_press(self):
+        self.monitor.power()
+        self.later(cm.MENU_SECONDS - 1)
+        self.assertTrue(self.menu())
+        self.later(2)
+        self.assertFalse(self.menu())
+        self.monitor.power()
+        self.monitor.power()
+        self.assertFalse(self.menu())
         self.assertTrue(self.hardware.on)
-        self.assertTrue(self.monitor.snapshot()["prompt"])
-        self.monitor.power("press")  # "keep it on"
-        self.assertFalse(self.monitor.snapshot()["prompt"])
-        self.assertTrue(self.hardware.on)
-        self.monitor.power("hold")
-        self.later(cm.PROMPT_SECONDS + 1)
-        self.assertFalse(self.monitor.snapshot()["prompt"])
         self.assertEqual(self.offs, 0)
+
+    def test_alarm_with_the_menu_open(self):
+        self.monitor.watch(["a"])
+        self.monitor.power()
+        self.monitor.beat({"a": "No picture"})
+        self.assertTrue(self.later(1))
+        self.assertEqual(self.monitor.snapshot()["faults"], {"a": "No picture"})
+        self.monitor.screen_off()  # not while something is wrong and nobody silenced it
+        self.assertTrue(self.later(1))
+        self.assertTrue(self.hardware.on)
+        self.monitor.silence()
+        self.monitor.screen_off()
+        self.assertFalse(self.later(1))
+        self.assertFalse(self.hardware.on)
+
+    def test_menu_on_a_screen_that_an_alarm_lit(self):
+        self.monitor.watch(["a"])
+        self.monitor.screen_off()
+        self.monitor.beat({"a": "No picture"})
+        self.later(1)
+        self.monitor.power()
+        self.monitor.beat({})
+        self.later(1)
+        self.monitor.beat({})
+        self.later(cm.SCREEN_BACK_OFF)
+        self.assertTrue(self.hardware.on)  # it does not go dark under somebody's finger
 
     def test_fault_sounds_lights_the_screen_and_darkens_it_again(self):
         self.monitor.watch(["a"])
-        self.monitor.power("press")
+        self.monitor.screen_off()
         self.assertFalse(self.later(1))
         self.monitor.beat({"a": "No picture"})
         self.assertTrue(self.later(1))

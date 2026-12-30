@@ -78,14 +78,6 @@ The machine file only imports the two shared GPU modules. What `broadcast` needs
 - **B850-MAX / FW16-AMD-AI** — single NVMe, GPT: 500M ESP (vfat `/boot`) · ext4 `/` (`end = "-70G"`) · 10M random-encrypted swap · remaining swap (hibernation `resumeDevice = true`).
 - **TRX50-SAGE** — three disks, each pinned by `/dev/disk/by-id`: the boot drive (1G ESP + ext4 `/`); two more, each an mdraid member → **RAID 0 xfs `recordings`** at `/recordings` (`noatime,nodiratime,nofail`, 30 s device timeout), the scratch array for mailroom's ISO recordings on `broadcast`. `nofail` keeps a missing member from blocking the boot.
 
-### Example: one patched kernel module (`SURFACE-GO-3`)
-
-```nix
-boot.extraModulePackages = [ (config.boot.kernelPackages.callPackage ./intel-hid {}) ];
-```
-
-On a Surface Go 3 the power button arrives through the kernel's `intel-hid` driver, which reports a press and a release together and ignores the real release, so nothing can tell a hold from a press. `intel-hid/` compiles that one module from the source of the kernel in use, with a small patch, into `updates/`, which depmod prefers over the kernel's own copy. It takes seconds, where `boot.kernelPatches` would compile the whole kernel. A kernel update that changes the patched lines fails the build instead of dropping the patch.
-
 ### Per-machine module overrides
 
 Four workstations carry `modules/hyprland/` to target hardware-specific displays the generic [[hyprland module|Modules]] can't know:
