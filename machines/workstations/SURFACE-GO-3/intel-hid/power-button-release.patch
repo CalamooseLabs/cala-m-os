@@ -1,0 +1,35 @@
+--- a/drivers/platform/x86/intel/hid.c
++++ b/drivers/platform/x86/intel/hid.c
+@@ -619,19 +619,22 @@
+ 	 * event code to this device object on power button actions.
+ 	 *
+ 	 * Report the power button press and release.
++	 *
++	 * Cala-M-OS: also with the 5-button array, whose keymap reports a press
++	 * and a release together and drops the real release, so that holding the
++	 * button looks like tapping it. A press first lets go of one whose
++	 * release never came, so that no press is ever lost.
+ 	 */
+-	if (!priv->array) {
++	if (event == 0xce || event == 0xcf) {
++		struct input_dev *power = priv->array ?: priv->input_dev;
++
++		input_report_key(power, KEY_POWER, 0);
++		input_sync(power);
+ 		if (event == 0xce) {
+-			input_report_key(priv->input_dev, KEY_POWER, 1);
+-			input_sync(priv->input_dev);
+-			return;
++			input_report_key(power, KEY_POWER, 1);
++			input_sync(power);
+ 		}
+-
+-		if (event == 0xcf) {
+-			input_report_key(priv->input_dev, KEY_POWER, 0);
+-			input_sync(priv->input_dev);
+-			return;
+-		}
++		return;
+ 	}
+ 
+ 	if (report_tablet_mode_event(priv->switches, event))

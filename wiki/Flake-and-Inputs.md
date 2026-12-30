@@ -68,7 +68,7 @@ Everything else (home-manager, disko, stylix, the machine/user/module tree) is p
 ```mermaid
 flowchart LR
   flake["flake.nix outputs"]
-  flake --> nc["nixosConfigurations<br/>14 hosts + iso + installer-kexec{,-vm}{,-aarch64}"]
+  flake --> nc["nixosConfigurations<br/>15 hosts + iso + installer-kexec{,-vm}{,-aarch64}"]
   flake --> chk["checks.x86_64-linux → one eval check per nixosConfiguration"]
   flake --> fmt["formatter → alejandra"]
   flake --> pkg["packages.default → installer ISO image"]
@@ -76,7 +76,7 @@ flowchart LR
   flake --> dev["devShells.default → shell.nix"]
 ```
 
-- **`nixosConfigurations`** — `lanstation`, `devbox`, `ephemeral`, `homelab`, `simple`, `battlestation`, `broadcast`, `openreturn`, `livedata`, `ai`, `tci-cloud`, `tci-private`, `cala-web`, `broadcast-proxy`, plus `iso`. `installer-kexec` is the same installer as a RAM-only kexec image (`iso/kexec.nix`), used by `cala-reinstall`; `installer-kexec-vm` drops linux-firmware (`iso/kexec-vm.nix`) for VMs, and `installer-kexec-aarch64` / `installer-kexec-vm-aarch64` are the same two for aarch64 hosts. The `iso` and the kexec images are built directly (not via `mkSystem`) and get only `inputs` in `specialArgs`. See [[Hosts|Hosts]].
+- **`nixosConfigurations`** — `lanstation`, `devbox`, `ephemeral`, `homelab`, `simple`, `battlestation`, `broadcast`, `openreturn`, `livedata`, `ai`, `tci-cloud`, `tci-private`, `cala-web`, `broadcast-proxy`, `camera-monitor`, plus `iso`. `installer-kexec` is the same installer as a RAM-only kexec image (`iso/kexec.nix`), used by `cala-reinstall`; `installer-kexec-vm` drops linux-firmware (`iso/kexec-vm.nix`) for VMs, and `installer-kexec-aarch64` / `installer-kexec-vm-aarch64` are the same two for aarch64 hosts. The `iso` and the kexec images are built directly (not via `mkSystem`) and get only `inputs` in `specialArgs`. See [[Hosts|Hosts]].
 - **`formatter`** → `alejandra` (so `nix fmt` ≡ `alejandra .`).
 - **`packages.x86_64-linux.default`** → `nixosConfigurations.iso.config.system.build.isoImage`, so `nix build` builds the ISO.
 - **`packages.<system>.installer-kexec`** / **`installer-kexec-vm`** (for `x86_64-linux` and `aarch64-linux`) → the kexec image (`bzImage`, `initrd`, `cmdline`) that `cala-reinstall` boots; `<flake>#installer-kexec` resolves to the running host's own architecture. See [[ISO & Installer|ISO-Installer]].

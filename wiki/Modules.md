@@ -1,6 +1,6 @@
 # Modules
 
-Modules are the lightweight building blocks: a program plus its settings, or a shell script. There are ~124 of them under `modules/`. Users opt into modules by name; the core wires them in.
+Modules are the lightweight building blocks: a program plus its settings, or a shell script. There are ~125 of them under `modules/`. Users opt into modules by name; the core wires them in.
 
 ---
 
@@ -75,6 +75,9 @@ Each `name` resolves to `modules/<name>/{configuration,home}.nix`. No paths, no 
 
 ### Media server (\*arr stack)
 `sonarr`, `radarr`, `prowlarr`, `qbittorrent`
+
+### Camera monitor
+`unifi-protect-monitor` (the camera wall service on the `security` guest), `unifi-protect-viewer` (that wall in a browser window), `camera-monitor` (a whole machine as a touch-screen monitor for that wall: checklist, pictures and sound, power button, alarms; options under `calamoose.cameraMonitor`; its program and tests are in `app/`)
 
 ### Browsers
 `librewolf`, `vivaldi`, `qutebrowser`, `orion`
