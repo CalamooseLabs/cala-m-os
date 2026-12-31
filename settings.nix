@@ -29,12 +29,13 @@
       media = "10.10.10.10"; # Plex VM (static via vm-manager, MAC 02:00:00:00:00:10 — keep it out of the DHCP pool)
       homelab = "10.10.10.15";
       tci = "10.10.10.16"; # TCI private soul-link fleet (set a matching DHCP reservation)
+      tci-ai = "10.10.10.17"; # AI server for TCI 2 (static on the host; keep it out of the DHCP pool)
       security = "10.10.10.20"; # UniFi Protect camera-wall VM (static via vm-manager, MAC 02:00:00:00:00:20 — keep it out of the DHCP pool)
       monitor = "10.10.10.21"; # Status dashboard VM on homelab (static via vm-manager, MAC 02:00:00:00:00:21 — keep it out of the DHCP pool)
       torrent = "10.10.10.35";
-      htpc = "10.10.10.40";
+      htpc = "10.10.10.40"; # Home theater PC, a guest of tci-ai (static via vm-manager; keep it out of the DHCP pool)
       lanstation-1 = "10.10.10.41";
-      lanstation-2 = "10.10.10.42";
+      lanstation-2 = "10.10.10.42"; # Second station, a guest of tci-ai (same)
     };
 
     # Studio subnet — live broadcast / OBS + device control (streamdeck, teleprompters)

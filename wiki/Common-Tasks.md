@@ -131,7 +131,7 @@ Details: [[MicroVMs|MicroVMs]].
 calamoose.enableSecrets = false;   # build without Yubikey-decryptable secrets
 ```
 
-Default is `"offline"` (agenix; `true` means the same). Currently `false` on `battlestation`, `livedata`, `openreturn`, `quorumcall`, `cala-web` and `broadcast-proxy` (and on the homelab guests `media`, `torrent`, `security`); `broadcast`, `ai` and `tci-cloud` set `"online"` instead (Proton Pass, see [[Secrets & Security|Secrets-and-Security]]).
+Default is `"offline"` (agenix; `true` means the same). Currently `false` on `battlestation`, `livedata`, `openreturn`, `quorumcall`, `cala-web`, `broadcast-proxy` and `tci-ai` with its guests (and on the homelab guests `media`, `torrent`, `security`); `broadcast`, `ai` and `tci-cloud` set `"online"` instead (Proton Pass, see [[Secrets & Security|Secrets-and-Security]]).
 
 ---
 

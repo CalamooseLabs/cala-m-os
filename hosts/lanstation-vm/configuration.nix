@@ -14,6 +14,8 @@
   machine_uuid = "Large";
 in {
   calamoose.version = "1.0.0";
+  # Keyless guest: it has no YubiKey to decrypt with, and needs no secret.
+  calamoose.enableSecrets = false;
 
   imports = [
     # Common Core Config
@@ -21,7 +23,7 @@ in {
       users_list = import_users;
       machine_type = machine_type;
       machine_uuid = machine_uuid;
-      extra_user_modules = {};
+      extra_user_modules = {gamer = ["big-picture"];};
     })
   ];
 

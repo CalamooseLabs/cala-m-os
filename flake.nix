@@ -253,6 +253,7 @@
       openreturn = mkSystem "openreturn" {};
       livedata = mkSystem "livedata" {};
       ai = mkSystem "ai" {};
+      tci-ai = mkSystem "tci-ai" {};
       camera-monitor = mkSystem "camera-monitor" {};
 
       # The Cobblemon Initiative dedicated servers.
