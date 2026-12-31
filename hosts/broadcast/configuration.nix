@@ -556,10 +556,44 @@
 #      cut leaves the box off until somebody walks to it. Cut the power once,
 #      off air, to see it come back by itself.
 #
+# ── 4K, step by step ────────────────────────────────────────────────────────
+# YouTube can get 3840x2160 at 60 fps in HEVC, with Twitch at 1080p60 beside it
+# as before. Nothing of it has run on this card yet, so the canvas stays at
+# 1080p30 until these have passed ON THE BOX, off air, in this order, inside
+# tmux and with the OBS desktop closed. The first FAIL ends it:
+#        sudo mailroom-ctl canvas default
+# and the box is back at 1080p30 (a reboot does the same). Then try the same
+# steps from 2 on with `canvas 1440p60`.
+#   1. sudo mailroom-gpu-check --level quick,host,nvenc     (about 10 minutes)
+#      N05 is the line that counts: "2160p60 in HEVC keeps up". Anything else
+#      there: go on with 1440p60. N02 is about Twitch's Enhanced
+#      Broadcasting, a heavier plan than this one: its FAIL does not matter here.
+#   2. sudo mailroom-ctl canvas 4k60
+#      and after two minutes `sudo mailroom-ctl status`: the program output at
+#      3840x2160@60 once something runs, "encoder plan nvenc", no SOFTWARE.
+#   3. sudo mailroom-gpu-check --level display,outputs      (about 12 minutes)
+#      D04 PASS: OBS draws 4K in under half the time it has. O01 PASS: it leaves
+#      OBS as 3840x2160 at 60.
+#   4. YouTube itself: its key on Variable resolution (YouTube Studio), a stream
+#      set to PRIVATE there, Twitch switched off on the dashboard, Go live for
+#      10 minutes with the real feeds. Studio's stream health has no warning,
+#      and the video's quality menu offers 2160p60 a few minutes later. Twitch
+#      back on. (With test keys, `--level youtube` does this by itself.)
+#   5. The line, with Twitch on, in a rehearsal or that private stream: the
+#      dashboard says "sending" about 54 Mbit/s and no "falling behind" for ten
+#      minutes. The line has to hold 70 Mbit/s of upload for this (the sum and
+#      a third); measure it wired, at the hour of the show. Then set
+#      network.uplinkMbps below to what was measured.
+# After all five: write the "4k60" values into obs.video below, commit, switch.
+# Good to know: YouTube has no low-latency mode for 4K (chat answers come some
+# seconds later), and an hour of it is about 16 GB on the boot disk, where the
+# program recording stays for a day.
+#
 # ── Firewall ────────────────────────────────────────────────────────────────
 # Open on the LAN, next to sshd's 22, multichat's 8081 and chat-cards' 8787
 # (and cobblemon-overlay's 8082 for battlestation alone):
 #   TCP  1935  RTMP ingest          UDP  8890  SRT ingest
+#   TCP  1936  RTMPS ingest (RTMP inside TLS)
 #   TCP  4455  obs-websocket gateway
 #   TCP  8740  mailroom's dashboard and API
 # 8081, 8787 and 8082 are opened twice over while the three run as static
@@ -578,9 +612,9 @@
 # stand even while the firewall is stopped). Nothing is forwarded between the
 # tunnel and the LAN. The box opens no port for the tunnel either: it dials
 # the proxy (udp 51820 there), and the answers are an established flow.
-# So this box has one VPN, for the dashboard alone, and still no reverse proxy
-# and no TLS of its own: https ends on the proxy, which speaks plain http to
-# the dashboard inside the tunnel. What else reaches the box from outside (the
+# So this box has one VPN, for the dashboard alone, and still no reverse proxy,
+# and no TLS of its own but the RTMPS ingest's: https ends on the proxy, which
+# speaks plain http to the dashboard inside the tunnel. What else reaches the box from outside (the
 # ingests, once the router forwards them) is the UniFi router's to decide.
 {
   lib,
@@ -866,6 +900,34 @@ in {
         # was for the desktop OBS. A feed of its own, with its own password;
         # it never drives the automatic switching (that is "live").
         extraIngests = ["battlestation"];
+        # Feeds over RTMPS too (tcp 1936), under broadcast.calamooselabs.com
+        # with a Let's Encrypt certificate the box renews by itself
+        # (modules/mailroom, "RTMPS"). Before it is of use: the Proton Pass item
+        # "cloudflare-dns-token" (vault Cala-M-OS, field "secret": a Cloudflare
+        # token for that zone's DNS alone) and a DNS record that leads the name
+        # to 10.2.10.2. Without the item the box runs as before, and RTMPS shows
+        # a certificate that encoders refuse. The switch that brings this
+        # restarts MediaMTX once, and every feed reconnects: off air.
+        rtmps.enable = true;
+        # Picture sizes to try on the box without a rebuild ("4K, step by step"
+        # in the header): `sudo mailroom-ctl canvas 4k60`, and `... canvas
+        # default` or a reboot for the way back. 4K is in HEVC: one H.264 stream
+        # of that size at 60 fps has to fit on a single encoder engine of the
+        # card and by NVIDIA's figures barely does, and YouTube asks 35 Mbit/s
+        # for HEVC where it asks 50 for H.264.
+        canvases = {
+          "1440p60" = {
+            width = 2560;
+            height = 1440;
+            fps = 60;
+          };
+          "4k60" = {
+            width = 3840;
+            height = 2160;
+            fps = 60;
+            codec = "hevc";
+          };
+        };
         # The dashboard from outside the LAN, through the broadcast proxy
         # (header, "From outside the LAN"). This is this box's half: its end
         # of the tunnel (modules/mailroom-tunnel, enrolled above), the proxy
@@ -929,6 +991,10 @@ in {
           #   their place: OBS scales every item with the canvas.
           # NEXT (youtube level, Y02 — needs the test keys below):
           #   video.codec = "hevc";
+          #
+          # NEXT (header, "4K, step by step", all of it passed): the values of
+          #   calamoose.mailroom.canvases."4k60" above. YouTube then gets
+          #   3840x2160; Twitch stays at 1080p and the vertical at 1080x1920.
           video = {
             width = 1920;
             height = 1080;

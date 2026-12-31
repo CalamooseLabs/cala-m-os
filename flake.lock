@@ -857,11 +857,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1797249570,
-        "narHash": "sha256-OBWPEeqjoM6/Cy/FgWUrIjxrKIu64BatK4hqqhnsKF8=",
+        "lastModified": 1798690713,
+        "narHash": "sha256-+92umkfPnCy1CVqyQ+xVu6ZbWIvELWtOVJhGUHfVZK4=",
         "owner": "CalamooseLabs",
         "repo": "mailroom",
-        "rev": "4ae271462a8fabafd7fddaee039da76ec302dc1b",
+        "rev": "8726fa2788b9bdd5997839cc038900b9ac8d43f4",
         "type": "github"
       },
       "original": {

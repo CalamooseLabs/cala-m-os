@@ -35,6 +35,7 @@ The **studio** subnet **`10.2.10.0/26`** holds the live-broadcast rig:
 |------|---------|
 | `22/tcp` | sshd |
 | `1935/tcp` | mailroom: RTMP ingest |
+| `1936/tcp` | mailroom: RTMPS ingest, under `broadcast.calamooselabs.com` (a Let's Encrypt certificate the box renews itself, DNS-01 through Cloudflare) |
 | `8890/udp` | mailroom: SRT ingest |
 | `8740/tcp` | mailroom: dashboard and API (token) |
 | `4455/tcp` | mailroom: obs-websocket gateway for remote-control apps (plain `ws://`, password) |
