@@ -17,6 +17,7 @@
 #                             gateway; the password is on the dashboard
 #                             (Setup > Remote control)
 #     sudo mailroom-ctl ...   over SSH: connect | status | live | stop | scene
+#                             | canvas
 #
 # and, where a host turns calamoose.mailroom.proxy.enable on, from anywhere:
 #
@@ -29,7 +30,12 @@
 #     srt://<host>:8890?streamid=publish:<ingest>:<ingest>:<password>&pkt_size=1316
 #     rtmp://<host>:1935/<ingest>?user=<ingest>&pass=<password>
 #
-# `sudo mailroom-ctl connect` prints both for every ingest with the real
+# and, where a host turns calamoose.mailroom.rtmps.enable on, the RTMP one over
+# TLS, under the name its certificate has ("RTMPS" below):
+#
+#     rtmps://<rtmps.host>:1936/<ingest>?user=<ingest>&pass=<password>
+#
+# `sudo mailroom-ctl connect` prints them all for every ingest with the real
 # passwords, next to the dashboard's address and token. "live" is the MAIN
 # ingest (the phone, or an IRL encoder): its bitrate is what switches between
 # the scenes Ingest, Ingest Low-bitrate and Ingest Offline. A host names more
@@ -40,6 +46,32 @@
 # source to it (and the Overlay sources wanted), then take that scene on the
 # dashboard. Taking any scene but the three Ingest ones pauses the switching
 # until Auto.
+#
+# ── RTMPS ───────────────────────────────────────────────────────────────────
+# calamoose.mailroom.rtmps.enable opens a third way in, tcp 1936: RTMP inside
+# TLS. RTMP and SRT stay as they are. An encoder checks the certificate, so the
+# feed has to be sent to the NAME in it (rtmps.host), never to the address.
+#   The certificate   Let's Encrypt's, ordered and renewed on this box by
+#              security.acme the way the homelab host gets its wildcard
+#              (services/certs): DNS-01 through Cloudflare, so nothing has to
+#              reach this box from the Internet. It is a certificate of its
+#              own, for that one name: services/certs itself is not used here,
+#              it turns the box's DNS caching off and Caddy on.
+#              A renewal ends with a reload of mailroom-mediamtx, which takes
+#              the new certificate with every feed staying connected.
+#   The token  Proton Pass, vault Cala-M-OS, item "cloudflare-dns-token",
+#              field "secret": a Cloudflare API token that may edit the DNS of
+#              the one zone rtmps.host is in, and nothing else. The bare
+#              token, without a NAME= in front. It is an optional secret: while
+#              it is missing, the listener runs on the self-signed placeholder
+#              security.acme makes at the first boot, encoders refuse it, and
+#              nothing else on the box is affected.
+#   The name   has to lead to this box on the LAN: one DNS record for
+#              rtmps.host with the LAN address, on the router or, DNS-only
+#              (grey cloud), at Cloudflare.
+#   Trouble    systemctl status acme-order-renew-<rtmps.host>
+#              echo | openssl s_client -connect <rtmps.host>:1936 2>/dev/null | openssl x509 -noout -issuer -enddate
+#              ("minica" as the issuer is the placeholder.)
 #
 # ── A stream day ────────────────────────────────────────────────────────────
 #   1. Start the encoder. The dashboard's Live view shows the feed's bitrate.
@@ -180,6 +212,7 @@
 #
 # ── Ports (the defaults, as evaluated on broadcast) ─────────────────────────
 #   open in the firewall   8890/udp SRT ingest, 1935/tcp RTMP ingest,
+#                          1936/tcp RTMPS ingest (with rtmps.enable),
 #                          8740/tcp dashboard + API, 4455/tcp obs-websocket
 #                          gateway
 #   through the tunnel     8740/tcp alone, from the proxy's address (with
@@ -847,6 +880,11 @@
     then hostCfg.lanAddress
     else cfg.publicHost;
 
+  # What the RTMPS certificate is for, and the unit that orders and renews it.
+  rtmpsHost = hostCfg.rtmps.host;
+  rtmpsAddress = "${rtmpsHost}:${toString cfg.listeners.rtmps.port}";
+  rtmpsOrder = "acme-order-renew-${rtmpsHost}";
+
   ctl = pkgs.writeShellApplication {
     name = "mailroom-ctl";
     runtimeInputs = [pkgs.coreutils pkgs.curl pkgs.jq];
@@ -860,6 +898,8 @@
         stop           end the show, or the rehearsal
         scene <name>   auto, live, low, offline, brb, starting, ending or privacy,
                        or any OBS scene by its name
+        canvas <name>  run OBS at another picture size, off air: ${lib.concatStringsSep ", " (["default"] ++ lib.attrNames hostCfg.canvases)};
+                       until `canvas default`, a reboot or a rebuild
         proxy-token    the token the login proxy presents to mailroomd, alone on
                        stdout: for the one-time copy to the proxy, through a pipe
       Everything but proxy-token is also on the dashboard. It reads the secrets in
@@ -873,7 +913,7 @@
       }
 
       case "''${1:-}" in
-        connect | status | live | stop | scene | proxy-token) ;;
+        connect | status | live | stop | scene | canvas | proxy-token) ;;
         "" | help | -h | --help)
           usage
           exit 0
@@ -946,6 +986,11 @@
         ${lib.optionalString cfg.listeners.rtmp.enable ''
         echo "  RTMP   rtmp://$host:${toString cfg.listeners.rtmp.port}/$name?user=$user&pass=$pw"
         echo "         as server + stream key:  rtmp://$host:${toString cfg.listeners.rtmp.port}/$name   ?user=$user&pass=$pw"
+      ''}
+        ${lib.optionalString cfg.listeners.rtmps.enable ''
+        # under the certificate's name, whatever $host is
+        echo "  RTMPS  rtmps://${rtmpsAddress}/$name?user=$user&pass=$pw"
+        echo "         as server + stream key:  rtmps://${rtmpsAddress}   $name?user=$user&pass=$pw"
       ''}
       }
 
@@ -1078,12 +1123,34 @@
       }
       }
 
+      # Another picture size (calamoose.mailroom.canvases) is a variant of the
+      # installed system, built with it: switching to one takes no rebuild and
+      # changes nothing about the next boot. `default` is the way back and must
+      # work on a bad day, so a mailroomd that does not answer does not stop it.
+      canvas() {
+        local system=/nix/var/nix/profiles/system target
+        case "$1" in
+          default) target="$system" ;;
+          ${lib.concatStringsSep " | " (map lib.escapeShellArg (lib.attrNames hostCfg.canvases ++ ["-"]))}) target="$system/specialisation/canvas-$1" ;;
+          *) die "canvas: which one? (${lib.concatStringsSep ", " (["default"] ++ lib.attrNames hostCfg.canvases)})" ;;
+        esac
+        [ -x "$target/bin/switch-to-configuration" ] || die "the installed system has no canvas $1 ($target)"
+        if (request GET /api/status) 2>/dev/null | jq -e '.streaming or (.rehearsal != null)' >/dev/null; then
+          die "on the air, or rehearsing: end it first (mailroom-ctl stop)"
+        fi
+        "$target/bin/switch-to-configuration" test
+        echo
+        echo "Canvas: $1. OBS restarts on it by itself within a minute or two (close the OBS desktop, which holds that back)."
+        echo "Check with: mailroom-ctl status"
+      }
+
       command="$1"
       shift
       case "$command" in
         connect) connect ;;
         status) status ;;
         proxy-token) proxy_token ;;
+        canvas) canvas "''${1:-}" ;;
         live)
           if [ "''${1:-}" = --confirm ]; then
             answer=$(request POST /api/stream/start '{"confirm": true}')
@@ -1175,6 +1242,40 @@ in {
         a rebuild keep them.
       '';
     };
+    canvases = lib.mkOption {
+      type = lib.types.attrsOf (lib.types.attrsOf lib.types.raw);
+      default = {};
+      example = lib.literalExpression ''{ "4k60" = { width = 3840; height = 2160; fps = 60; codec = "hevc"; }; }'';
+      description = ''
+        Other values of services.mailroom.obs.video to try on the box without
+        a rebuild, by name (lower-case letters, digits and "-"). Each is built
+        with the system as the specialisation canvas-<name>;
+        `mailroom-ctl canvas <name>` changes to it off air and
+        `mailroom-ctl canvas default` back, and so does a reboot. What is
+        not named stays as configured. It costs an entry per name in the
+        boot menu, which nothing chooses by itself, and evaluation time.
+      '';
+    };
+    rtmps.enable = lib.mkOption {
+      type = lib.types.bool;
+      default = false;
+      description = ''
+        Whether this host also takes feeds over RTMPS (tcp 1936, opened in the
+        firewall), with a Let's Encrypt certificate for rtmps.host that the
+        box orders and renews itself through Cloudflare's DNS. Needs the
+        Proton Pass item "cloudflare-dns-token" and a DNS record for the name;
+        the header ("RTMPS") has both.
+      '';
+    };
+    rtmps.host = lib.mkOption {
+      type = lib.types.str;
+      default = "${config.networking.hostName}.${cala-m-os.fqdn}";
+      defaultText = lib.literalExpression "\"\${config.networking.hostName}.\${cala-m-os.fqdn}\"";
+      description = ''
+        The name in the RTMPS certificate, and the one encoders are given. In
+        a zone whose DNS the Cloudflare token may edit.
+      '';
+    };
     proxy.enable = lib.mkOption {
       type = lib.types.bool;
       default = false;
@@ -1251,7 +1352,17 @@ in {
     # configuration mailroom generates restarts for ever, and there is no
     # ingest until the host is back on its previous generation.
     calamoose =
-      {beta.packages = ["mediamtx"];}
+      {
+        beta.packages = ["mediamtx"];
+        # ---- RTMPS: the token for its certificate (header, "RTMPS") -----------
+        secrets."cloudflare-dns-token" = lib.mkIf hostCfg.rtmps.enable {
+          vaultName = "Cala-M-OS";
+          itemTitle = "cloudflare-dns-token";
+          field = "secret";
+          optional = true;
+          restartUnits = ["${rtmpsOrder}.service"];
+        };
+      }
       # ---- The login proxy: this end of the tunnel -------------------------
       # proxy.enable makes this box the "broadcast" end of the WireGuard link
       # to the proxy; modules/mailroom-tunnel has the interface, its key and
@@ -1304,6 +1415,14 @@ in {
       # ingest of its own, with its UDP port (5000) opened by this same switch
       # (and a warning from mailroom about hiding /proc, which it explains).
       openFirewall = true;
+      # RTMPS beside them (header, "RTMPS"). systemd reads the two files as root
+      # and hands them to MediaMTX, at its start and at every reload.
+      listeners.rtmps = lib.mkIf hostCfg.rtmps.enable {
+        enable = true;
+        host = rtmpsHost;
+        certFile = "/var/lib/acme/${rtmpsHost}/fullchain.pem";
+        keyFile = "/var/lib/acme/${rtmpsHost}/key.pem";
+      };
       ingests =
         {
           live = {
@@ -1581,6 +1700,43 @@ in {
       # the bot after all: chat.twitch = { enable = true; channels = [...];
       # nick = "<bot account>"; tokenFile = <an optional calamoose.secrets
       # entry with restartUnits = ["mailroomd.service"]>; }.
+    };
+
+    # ---- Other picture sizes (canvases) --------------------------------------
+    specialisation = lib.mapAttrs' (name: video:
+      lib.nameValuePair "canvas-${name}" {
+        configuration.services.mailroom.obs.video = lib.mapAttrs (_: lib.mkForce) video;
+      })
+    hostCfg.canvases;
+
+    # ---- RTMPS: the certificate (header, "RTMPS") -----------------------------
+    security.acme = lib.mkIf hostCfg.rtmps.enable {
+      acceptTerms = true; # Let's Encrypt's, as on the homelab host
+      defaults.email = cala-m-os.globals.defaultEmail;
+      certs.${rtmpsHost} = {
+        dnsProvider = "cloudflare";
+        credentialFiles.CLOUDFLARE_DNS_API_TOKEN_FILE = config.calamoose.secrets."cloudflare-dns-token".path;
+        # Asked directly whether the record is there yet: the LAN's resolver
+        # may answer for rtmps.host by itself, or remember that there was none.
+        dnsResolver = "1.1.1.1:53";
+        reloadServices = ["mailroom-mediamtx.service"];
+      };
+    };
+    systemd.services.${rtmpsOrder} = lib.mkIf hostCfg.rtmps.enable {
+      # TLS to Let's Encrypt needs a clock that is right. While the token is not
+      # there the unit cannot start; like every consumer of an online secret it
+      # is not ordered onto the fetch but tries again (upstream: 15 minutes
+      # apart), and the token's arrival restarts it at once.
+      after = ["time-sync.target"];
+      wants = ["time-sync.target"];
+      serviceConfig.Restart = "on-failure";
+    };
+    systemd.services.mailroom-mediamtx = lib.mkIf hostCfg.rtmps.enable {
+      # MediaMTX, and with it every ingest and the program, starts only when both
+      # files are there. This unit makes them on a fresh box (self-signed, without
+      # the network) and does nothing once a real certificate has been issued.
+      after = ["acme-${rtmpsHost}.service"];
+      wants = ["acme-${rtmpsHost}.service"];
     };
 
     # Generated once, before the units that read them (mailroomd also loads
