@@ -3,8 +3,8 @@
     disk = {
       main = {
         # The 128 GB and larger models have an NVMe SSD. The 64 GB model has eMMC:
-        # there this is /dev/mmcblk0. `lsblk` in the installer shows which.
-        device = "/dev/nvme0n1";
+        # there this is /dev/nvme0n1. `lsblk` in the installer shows which.
+        device = "/dev/mmcblk0";
         type = "disk";
         content = {
           type = "gpt";
