@@ -41,6 +41,7 @@ flowchart TD
 | `MS-02`       | Minisforum MS-02 + RTX Pro 4000                                   | nvidia-gpu | —          | —                                       | no                |
 | `SURFACE-GO-3` | Microsoft Surface Go 3 (`camera-monitor`): 10.5" touch, UHD 615 | —     | —          | — (its Surface modules compile a whole kernel) | no                |
 | `TCI-LOCAL`   | The Cobblemon Initiative LAN box (`tci-private`)                   | —          | —          | —                                       | no                |
+| `TRX50-AI`    | ASUS Pro WS TRX50-Sage, Threadripper 7960X, RTX 5090 + 2× W7600 PRO (`tci-ai`; the board of `TRX50-SAGE` with other drives and cards) | nvidia-gpu | — | — | no                |
 | `TRX50-SAGE`  | ASUS Pro WS TRX50-Sage, Threadripper 7960X, RTX PRO 4000 Blackwell + RX 9060 (`broadcast`) | nvidia-gpu, amd-gpu | — | —                         | no                |
 | `ZIMA`        | Zima Board 2                                                      | —          | —          | —                                       | no                |
 

@@ -116,6 +116,19 @@ services.cala-vm-manager = {
 - `cala-health-http.socket` (tcp `homelabStatus.healthPort`, 9876; the firewall admits `ip.lab.monitor` only) → `cala-health-http@` (DynamicUser, one per request): `GET /status`, `GET /check/<name>` → 200 when passed and fresh, else 503. A result older than 5 minutes reads as **stale** (failed).
 - On the box: `sudo cala-health` runs every check now and prints the results.
 
+## `cala-vfio` — cards that belong to guests
+
+For a host that uses a graphics card itself and passes others through (`tci-ai`). `services/vfio-reserve` marks each guest's card for `vfio-pci` before any driver can load, whatever its model, and checks a guest's addresses before it starts: a GPU has to be a graphics card, a USB entry a USB controller, and neither may share its IOMMU group. A wrong address stops that guest and nothing else.
+
+```nix
+services.cala-vfio.guests.htpc = {
+  gpu = "0000:85:00";
+  usb = ["0000:48:00.0"];
+};
+```
+
+`sudo cala-passthrough` lists every card and USB controller with its address and whether it can be passed on. microvm.nix does the passthrough itself (`microvm.devices` in the guest).
+
 ## `cala-nfs-guard` — services that need the NAS
 
 `services/nfs-guard/` replaces `RequiresMountsFor=` for services that must never run without their NFS paths (Plex would purge its library, the \*arr apps would back up to the local root): `services.cala-nfs-guard.services.<unit> = [paths]` adds `WantsMountsFor=` + `StopPropagatedFrom=` the mount units (stopping a mount still stops the service), a root `ExecStartPre` that starts the mount units and waits (~70 s), and `Restart=on-failure`. A NAS that comes up after the guest (normal after a power cut) no longer leaves the service "dependency failed" for good: it starts a minute or two after the NAS. Used by `plex`, `radarr`, `sonarr`, `prowlarr`, (on `/data`) `qbittorrent`, and every `calamoose.install.firstBootCommands` entry's `requiresMounts`, so a first-boot restore also retries within the same boot instead of letting its app come up empty first.

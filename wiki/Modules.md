@@ -77,7 +77,7 @@ Each `name` resolves to `modules/<name>/{configuration,home}.nix`. No paths, no 
 `sonarr`, `radarr`, `prowlarr`, `qbittorrent`
 
 ### Camera monitor
-`unifi-protect-monitor` (the camera wall service on the `security` guest), `unifi-protect-viewer` (that wall in a browser window), `camera-monitor` (a whole machine as a touch-screen monitor for that wall: checklist, pictures and sound, power button, alarms; options under `calamoose.cameraMonitor`; its program and tests are in `app/`)
+`unifi-protect-monitor` (the camera wall service on the `security` guest), `unifi-protect-viewer` (that wall in a browser window), `big-picture` (a machine on a TV: Steam Big Picture at login, Plex HTPC beside it), `camera-monitor` (a whole machine as a touch-screen monitor for that wall: checklist, pictures and sound, power button, alarms; options under `calamoose.cameraMonitor`; its program and tests are in `app/`)
 
 ### Browsers
 `librewolf`, `vivaldi`, `qutebrowser`, `orion`

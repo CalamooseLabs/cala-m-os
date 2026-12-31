@@ -3,19 +3,29 @@
 #        Home Theater PC         #
 #                                #
 ##################################
-{lib, ...}: let
+# A guest of tci-ai (hosts/tci-ai/stations.nix gives it its card and USB ports). It opens
+# in Steam Big Picture, with Plex beside it: modules/big-picture.
+{
+  lib,
+  pkgs,
+  ...
+}: let
   import_users = ["gamer"];
 
   machine_type = "VM";
   machine_uuid = "Large";
 in {
+  calamoose.version = "0.1.0-alpha";
+  # Keyless guest: it has no YubiKey to decrypt with, and needs no secret.
+  calamoose.enableSecrets = false;
+
   imports = [
     # Common Core Config
     (import ../_core/default.nix {
       users_list = import_users;
       machine_type = machine_type;
       machine_uuid = machine_uuid;
-      extra_user_modules = {};
+      extra_user_modules = {gamer = ["big-picture"];};
     })
   ];
 
@@ -37,22 +47,9 @@ in {
     # Use VM's own store disk as base
     storeOnDisk = true;
 
-    # Enable writable overlay for building
+    # Enable writable overlay for building (its volume: `storeOnDisk` in the parent's vms.nix)
     writableStoreOverlay = "/nix/.rw-store";
-
-    # Persistent volume for the overlay
-    volumes = [
-      {
-        image = "nix-store-overlay.img";
-        mountPoint = "/nix/.rw-store";
-        size = 51200; # 50GB
-        autoCreate = true;
-        fsType = "ext4";
-      }
-    ];
   };
 
-  services.resolved = {
-    enable = true;
-  };
+  boot.kernelPackages = pkgs.linuxPackages_latest;
 }
