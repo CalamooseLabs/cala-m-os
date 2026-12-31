@@ -50,8 +50,8 @@ These are the machines declared in `flake.nix` under `nixosConfigurations` (buil
 | `security` | VM `X-Small` | `homelab` | UniFi Protect camera wall (`10.10.10.20`) |
 | `monitor` | VM `X-Small` | `homelab` | Status dashboard: Gatus + Homepage (`10.10.10.21`, eno1); see [[Services|Services#homelab-status-dashboard]] |
 | `quorumcall` | VM `Small` | `livedata` | QuorumCall service |
-| `htpc` | VM `Large` | `tci-ai` | Home-theater PC: Steam Big Picture + Plex on a passed-through W7600 PRO (`10.10.10.40`) |
-| `lanstation-vm` | VM `Large` | `tci-ai` as `lanstation-2` | Second gaming station, the same on the second W7600 PRO (`10.10.10.42`) |
+| `htpc` | VM `Large` | `tci-ai` | Home-theater PC: Steam Big Picture + Plex on a passed-through RX 9060 XT (`10.10.10.40`) |
+| `lanstation-vm` | VM `Large` | `tci-ai` as `lanstation-2` | Second gaming station, the same on a W7600 PRO (`10.10.10.42`) |
 | `vault` | VM `Small` | (planned) | Local Steam cache (Arion lancache) |
 
 > A guest's hostname is set by the manager via `networking.hostName = lib.mkForce <name>`. The `openreturn` guest reuses the flake host `openreturn` via `hostOverride`. See [[MicroVMs|MicroVMs]].

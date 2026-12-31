@@ -8,9 +8,9 @@
 #
 #   the server itself   the RTX 5090 and the language model that decides what TCI 2's
 #                       townspeople do and say (./ai.nix)
-#   htpc                a microVM with a W7600 PRO and its own USB ports: the home theater
-#                       PC, Steam and Plex
-#   lanstation-2        the same with the second W7600 PRO. Both pictures into the split
+#   htpc                a microVM with the RX 9060 XT and its own USB ports: the home
+#                       theater PC, Steam and Plex
+#   lanstation-2        the same with a W7600 PRO. Both pictures into the split
 #                       screen box = four players
 #
 # The two microVMs are off until you want to play:
@@ -34,11 +34,14 @@
 # Broadcast runs in this box until its 990 EVO Plus and its RTX PRO 4000 have moved out and
 # a rehearsal in the new box has passed. The install wipes the 9100 PRO, and formats the
 # Sabrent when you say so: together those two are broadcast's /recordings.
-#   - In the box: the 5090 (top slot), both W7600s, the four-port USB card.
+#   - In the box: the 5090 (top slot), the RX 9060 XT, one W7600, the four-port USB card.
+#     The 9060 XT needs an 8-pin power cable of its own. If it is the RX 9060 that broadcast
+#     has in here today, it stays, and only the JetKVM's cable moves (below).
 #   - BIOS: IOMMU enabled, SVM enabled, Above 4G Decoding on, Secure Boot off.
-#   - The W7600s have DisplayPort only: a DisplayPort to HDMI adapter for each.
-#   - JetKVM on the 5090's HDMI. Keyboard and JetKVM USB in the board's own ports: the USB
-#     card's belong to the stations.
+#   - The 9060 XT's HDMI goes straight to the split screen box. The W7600 has DisplayPort
+#     only: it needs a DisplayPort to HDMI adapter.
+#   - JetKVM on the 5090's HDMI, not on the 9060 XT: that card is the station's. Keyboard and
+#     JetKVM USB in the board's own ports: the USB card's belong to the stations.
 #   - On the router keep 10.10.10.17, .40 and .42 out of the DHCP range.
 #
 # ── Install ──────────────────────────────────────────────────────────────────────────
@@ -60,9 +63,9 @@
 #   curl localhost:8081/stop         both "inactive" within a minute (curl .../status)
 #   journalctl -u microvm-pci-devices@htpc    says why, when a station doesn't start
 #   ip link                          the cable is in eno2 (the name below)
-# Then start and stop the stations a few times while the model answers a request: a W7600
-# that hangs when its guest stops needs the whole box restarted. Yours never did, but
-# others report it.
+# Then start and stop the stations a few times while the model answers a request: an AMD
+# card that hangs when its guest stops needs the whole box restarted. Both ran well in the
+# old setup, but others report it, for the 9060 XT's generation too.
 {
   lib,
   cala-m-os,

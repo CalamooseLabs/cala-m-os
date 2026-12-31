@@ -182,7 +182,7 @@ The manager passes `inputs`, `cala-m-os`, `initialInstallMode` into each guest's
 |------|-----|--------|
 | `homelab` | `eno2` (`media` on `eno1`) | `media` (Plex, passthrough `arc-b50` GPU, 10GbE port to itself), `torrent` (\*arr + qBittorrent/VPN), `security` (UniFi Protect camera wall), `monitor` (status dashboard, on `eno1`) |
 | `livedata` | `enp88s0` | `openreturn`, `quorumcall` (10.1.10.0/24, custom gateway/DNS) |
-| `tci-ai` | `eno2` | `htpc`, `lanstation-2` (gaming; a W7600 PRO and USB controllers each, `autostart = false`, started over HTTP by `hosts/tci-ai/control.nix`) |
+| `tci-ai` | `eno2` | `htpc`, `lanstation-2` (gaming; an RX 9060 XT and a W7600 PRO, USB controllers each, `autostart = false`, started over HTTP by `hosts/tci-ai/control.nix`) |
 | `lanstation` | `eno2` | one GPU-passthrough gaming VM (WIP — `vms.nix` not yet imported) |
 
 The `tci-ai` guests stop through a power button press that waits for the shutdown (`hosts/tci-ai/vms.nix`), so a `/stop` never cuts a game off. microvm.nix's own stop sends Ctrl+Alt+Del and returns after half a second, and systemd then ends the guest at once; a guest with a desktop doesn't react to those keys at all.
