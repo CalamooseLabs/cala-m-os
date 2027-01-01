@@ -31,6 +31,7 @@ flowchart TD
 | ------------- | ----------------------------------------------------------------- | ---------- | ---------- | --------------------------------------- | ----------------- |
 | `A520M-ITX`   | ASRock A520M-ITX, Ryzen 5 5600, RTX 4070 Ti                       | —          | —          | —                                       | no                |
 | `B760-PLUS`   | RTX 5090 FE box (used by `lanstation`)                            | nvidia-gpu | —          | —                                       | no                |
+| `B760-BROADCAST` | ASUS Prime B760-PLUS + RTX PRO 4000 Blackwell SFF, the old homelab server (`broadcast`); the console is on the board's own video output | nvidia-gpu | — | — | no |
 | `B850-MAX`    | MSI B850, Ryzen 9800X3D, RTX 5090                                 | nvidia-gpu | amd-cpu    | —                                       | **yes**           |
 | `FW13-11XXP`  | Framework 13, 11th-gen Intel                                      | —          | —          | `framework-11th-gen-intel`              | **yes**           |
 | `FW13-12XXP`  | Framework 13, 12th-gen Intel                                      | —          | —          | `framework-12th-gen-intel`              | **yes**           |
@@ -42,7 +43,7 @@ flowchart TD
 | `SURFACE-GO-3` | Microsoft Surface Go 3 (`camera-monitor`): 10.5" touch, UHD 615 | —     | —          | — (its Surface modules compile a whole kernel) | no                |
 | `TCI-LOCAL`   | The Cobblemon Initiative LAN box (`tci-private`)                   | —          | —          | —                                       | no                |
 | `TRX50-AI`    | ASUS Pro WS TRX50-Sage, Threadripper 7960X, RTX 5090 + RX 9060 XT + W7600 PRO (`tci-ai`; the board of `TRX50-SAGE` with other drives and cards) | nvidia-gpu | — | — | no                |
-| `TRX50-SAGE`  | ASUS Pro WS TRX50-Sage, Threadripper 7960X, RTX PRO 4000 Blackwell + RX 9060 (`broadcast`) | nvidia-gpu, amd-gpu | — | —                         | no                |
+| `TRX50-SAGE`  | ASUS Pro WS TRX50-Sage, Threadripper 7960X, RTX PRO 4000 Blackwell + RX 9060 (`broadcast` until it moved to `B760-BROADCAST`; no host uses it now) | nvidia-gpu, amd-gpu | — | —                         | no                |
 | `ZIMA`        | Zima Board 2                                                      | —          | —          | —                                       | no                |
 
 Most pin `boot.kernelPackages = pkgs.linuxPackages_latest` (the two FW13 Intel laptops rely on their nixos-hardware modules instead).
@@ -72,12 +73,13 @@ calamoose.install.wipeAllDisks = true;                   # NixOS owns all three 
 boot.kernelPackages = pkgs.linuxPackages_latest;
 ```
 
-The machine file only imports the two shared GPU modules. What `broadcast` needs of the NVIDIA card beyond them — `nvidiaPersistenced`, no `videoAcceleration`, no `nvidiaSettings`, no 32-bit GL, as mailroom's GPU guide asks — is set in the **host** file, so the shared module stays as the other NVIDIA machines use it.
+The machine file only imports the shared GPU modules. What `broadcast` needs of the NVIDIA card beyond them — `nvidiaPersistenced`, no `videoAcceleration`, no `nvidiaSettings`, no 32-bit GL, as mailroom's GPU guide asks — is set in the **host** file, so the shared module stays as the other NVIDIA machines use it.
 
 ### disko layouts
 
 - **B850-MAX / FW16-AMD-AI** — single NVMe, GPT: 500M ESP (vfat `/boot`) · ext4 `/` (`end = "-70G"`) · 10M random-encrypted swap · remaining swap (hibernation `resumeDevice = true`).
-- **TRX50-SAGE** — three disks, each pinned by `/dev/disk/by-id`: the boot drive (1G ESP + ext4 `/`); two more, each an mdraid member → **RAID 0 xfs `recordings`** at `/recordings` (`noatime,nodiratime,nofail`, 30 s device timeout), the scratch array for mailroom's ISO recordings on `broadcast`. `nofail` keeps a missing member from blocking the boot.
+- **B760-BROADCAST** — three disks, each pinned by `/dev/disk/by-id`, in the layout of TRX50-SAGE: a 500 GB boot drive, and two 1 TB drives as the RAID 0 xfs `recordings` array.
+- **TRX50-SAGE** — three disks, each pinned by `/dev/disk/by-id`: the boot drive (1G ESP + ext4 `/`); two more, each an mdraid member → **RAID 0 xfs `recordings`** at `/recordings` (`noatime,nodiratime,nofail`, 30 s device timeout), the scratch array for mailroom's ISO recordings while `broadcast` ran there. `nofail` keeps a missing member from blocking the boot.
 
 ### Per-machine module overrides
 
