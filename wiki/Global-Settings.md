@@ -55,9 +55,10 @@ Domain roles: `calamos.family` is the personal domain (and the NAS, `nas.calamos
 | `ip.lab.tci-ai` | `10.10.10.17` | tci-ai (AI server for TCI 2) |
 | `ip.lab.security` | `10.10.10.20` | security (UniFi Protect) guest |
 | `ip.lab.torrent` | `10.10.10.35` | torrent guest |
-| `ip.lab.htpc` | `10.10.10.40` | htpc guest on tci-ai |
-| `ip.lab.lanstation-1` | `10.10.10.41` | lanstation NIC 1 |
-| `ip.lab.lanstation-2` | `10.10.10.42` | lanstation NIC 2 / the `lanstation-2` guest on tci-ai |
+| `ip.lab.htpc` | `10.10.10.40` | HTPC |
+| `ip.lab.lanstation` | `10.10.10.41` | lanstation host |
+| `ip.lab.lanstation-1` | `10.10.10.42` | the `lanstation-1` guest on tci-ai |
+| `ip.lab.lanstation-2` | `10.10.10.43` | the `lanstation-2` guest on tci-ai |
 
 ### `ip.studio` — live broadcast / device control (10.2.10.0/26)
 

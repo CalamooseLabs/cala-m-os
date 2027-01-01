@@ -101,7 +101,7 @@ the nixpkgs version, not the label).
 | `camera-monitor` | Microsoft Surface Go 3 | `kiosk` | `0.1.0-alpha` | Touch tablet that shows and plays the UniFi cameras ticked at boot |
 | `tci-cloud` | Hetzner Cloud CCX33 (x86 VM) | `server` | `2.0.0` | The Cobblemon Initiative public multiplayer fleet — open (no whitelist) at 5.78.214.170: solo worlds and co-op groups of up to four on terms they choose, up to 10 worlds at once and 30 on disk (a world is protected for 30 days after its last use, so about thirty owners can hold a live run at a time — after that a newcomer is told the building is full), no operator in the loop; online (Proton Pass) secrets; builds its own game bundle from the flake input; first installed from devbox with nixos-anywhere, then rebuilds itself or from devbox |
 | `tci-private` | TCI-LOCAL | `server` | `1.0.0` | The Cobblemon Initiative soul-link fleet — LAN box |
-| `tci-ai` | Threadripper (TRX50-SAGE) | `server` | `0.1.0-alpha` | AI server for The Cobblemon Initiative 2 — a language model on an RTX 5090 decides what the townspeople do and say; two gaming microVMs (`htpc` + `lanstation-2`) that are off until an HTTP request starts them |
+| `tci-ai` | Threadripper (TRX50-SAGE) | `server` | `0.1.0-alpha` | AI server for The Cobblemon Initiative 2 — a language model on an RTX 5090 decides what the townspeople do and say; two Steam Big Picture microVMs (`lanstation-1` + `lanstation-2`) that are off until an HTTP request starts them |
 | `cala-web` | Hetzner Cloud CPX02 (x86_64 VM) | `webmaster` | `1.0.0` | Public web server — Caddy auto-HTTPS for every site under `hosts/cala-web/sites/` |
 | `broadcast-proxy` | Hetzner Cloud CPX02 (x86_64 VM) | `webmaster` | `1.0.0` | Public sign-in gateway in front of `broadcast`'s mailroom dashboard (`https://stream.thecompany.inc/`): Caddy ends https, mailroom-proxy signs people in with accounts of their own and forwards to the dashboard through a WireGuard tunnel that `broadcast` dials. An account is a full operator of the stream; managing plugins and the OBS desktop take an admin account. No secrets backend and no GitHub token on the box: built on devbox and pushed, first installed with nixos-anywhere |
 
@@ -114,8 +114,8 @@ the nixpkgs version, not the label).
 | `security` | X-Small | `server` | `0.9.0-beta` | `homelab` | UniFi Protect camera-wall web service |
 | `openreturn` | Small | `server` | `0.1.0-alpha` | `livedata` | OpenReturn TTY app server |
 | `quorumcall` | Small | `server` | `0.1.0-alpha` | `livedata` | QuorumCall TTY app server |
-| `lanstation-vm` | Large | `gamer` | `1.0.0` | `tci-ai` (as `lanstation-2`), `lanstation` (WIP) | GPU-passthrough gaming guest |
-| `htpc` | Large | `gamer` | `0.1.0-alpha` | `tci-ai` | Home theater PC — Steam Big Picture and Plex, played with controllers |
+| `lanstation-vm` | Large | `gamer` | `1.0.0` | `tci-ai` (as `lanstation-1` and `lanstation-2`), `lanstation` (WIP) | GPU-passthrough gaming guest — boots into Steam Big Picture |
+| `htpc` | Large | `gamer` | `0.0.1-beta` | — | Home theater PC — controller gaming (defined, not yet deployed) |
 | `vault` | Small | `server` | `0.0.1-beta` | — | Local Steam cache via Arion/Docker — intended `lanstation` guest (not yet deployed) |
 
 > **Notes** — `lanstation` is the RTX 5090 host that will split into a GPU-passthrough

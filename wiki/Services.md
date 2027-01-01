@@ -121,9 +121,9 @@ services.cala-vm-manager = {
 For a host that uses a graphics card itself and passes others through (`tci-ai`). `services/vfio-reserve` marks each guest's card for `vfio-pci` before any driver can load, whatever its model, and checks a guest's addresses before it starts: a GPU has to be a graphics card, a USB entry a USB controller, and neither may share its IOMMU group. A wrong address stops that guest and nothing else.
 
 ```nix
-services.cala-vfio.guests.htpc = {
-  gpu = "0000:85:00";
-  usb = ["0000:48:00.0"];
+services.cala-vfio.guests.lanstation-1 = {
+  gpu = "0000:43:00";
+  usb = ["0000:46:00.0"];
 };
 ```
 

@@ -8,14 +8,15 @@
 #
 #   the server itself   the RTX 5090 and the language model that decides what TCI 2's
 #                       townspeople do and say (./ai.nix)
-#   htpc                a microVM with the RX 9060 XT and its own USB ports: the home
-#                       theater PC, Steam and Plex
-#   lanstation-2        the same with a W7600 PRO. Both pictures into the split
-#                       screen box = four players
+#   lanstation-1        a microVM with the RX 9060 XT and its own USB ports. It boots
+#                       straight into Steam Big Picture
+#   lanstation-2        the same with a W7600 PRO. Both pictures into the split screen
+#                       box = four players
 #
 # The two microVMs are off until you want to play:
-#   http://10.10.10.17:8081/start     both on       http://10.10.10.17:8081/htpc/start  one
-#   http://10.10.10.17:8081/stop      both off      (./control.nix)
+#   http://10.10.10.17:8081/start                 both on
+#   http://10.10.10.17:8081/lanstation-1/start    one
+#   http://10.10.10.17:8081/stop                  both off      (./control.nix)
 #
 # The 5090 is NOT in a microVM on purpose. RTX 50 cards have a firmware fault that can hang
 # them when their VM shuts down, and the host with them (the Linux PCI list, April 2026,
@@ -42,7 +43,7 @@
 #     only: it needs a DisplayPort to HDMI adapter.
 #   - JetKVM on the 5090's HDMI, not on the 9060 XT: that card is the station's. Keyboard and
 #     JetKVM USB in the board's own ports: the USB card's belong to the stations.
-#   - On the router keep 10.10.10.17, .40 and .42 out of the DHCP range.
+#   - On the router keep 10.10.10.17, .42 and .43 out of the DHCP range.
 #
 # ── Install ──────────────────────────────────────────────────────────────────────────
 #   1. Boot the installer stick. Release the old recordings array first:
@@ -61,7 +62,8 @@
 #                                    then: sudo nixos-rebuild switch --flake .#tci-ai
 #   curl localhost:8081/start        both "active", and Steam on both halves of the TV
 #   curl localhost:8081/stop         both "inactive" within a minute (curl .../status)
-#   journalctl -u microvm-pci-devices@htpc    says why, when a station doesn't start
+#   journalctl -u microvm-pci-devices@lanstation-1    says why, when a station doesn't start
+#   On each station, once: sign in to Steam. After that it opens in Big Picture by itself.
 #   ip link                          the cable is in eno2 (the name below)
 # Then start and stop the stations a few times while the model answers a request: an AMD
 # card that hangs when its guest stops needs the whole box restarted. Both ran well in the

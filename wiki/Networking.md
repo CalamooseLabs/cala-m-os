@@ -19,8 +19,9 @@ The **lab** subnet **`10.10.10.0/26`** holds the homelab and its services:
 | `10.10.10.17` | tci-ai (model API 8080, station control 8081; both open to lab + studio only) |
 | `10.10.10.20` | security guest |
 | `10.10.10.35` | torrent guest |
-| `10.10.10.40` | htpc guest (tci-ai) |
-| `10.10.10.41`–`42` | lanstation NICs / gaming VMs (`42`: the `lanstation-2` guest on tci-ai) |
+| `10.10.10.40` | htpc |
+| `10.10.10.41` | lanstation |
+| `10.10.10.42`–`43` | the `lanstation-1` and `lanstation-2` guests on tci-ai |
 
 The **studio** subnet **`10.2.10.0/26`** holds the live-broadcast rig:
 
