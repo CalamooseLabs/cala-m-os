@@ -167,10 +167,10 @@ writeShellApplication {
     topic_remote() {
       section "remote: deploy from here, microVM guests"
       cmd "nixos-rebuild switch --flake .#<host> --target-host hub@<ip> --sudo" "build here, activate there"
-      note "add --build-host hub@<ip> to build on the target instead (never on cala-web or broadcast-proxy: 1 GB RAM)"
+      note "add --build-host hub@<ip> to build on the target instead (never on cala-web: 1 GB RAM, nor on broadcast-proxy: no token)"
       cmd "nix run github:nix-community/nixos-anywhere -- --flake .#<host> --target-host root@<ip>" "first install of a cloud box from Hetzner Rescue"
       note "tci-cloud and broadcast-proxy have a private input: run both as root (sudo --preserve-env=SSH_AUTH_SOCK)"
-      note "broadcast-proxy holds no token: built on devbox only, installed with --build-on local, rescaled above 1 GB (header)"
+      note "broadcast-proxy holds no token: built on devbox only, installed with --build-on local, over ssh (header)"
       note "cala-web installs from the installer ISO instead, rescaled above 1 GB (header)"
       cmd "microvm -l" "on a VM host: guests and whether they are current"
       cmd "sudo systemctl restart microvm@<guest>" "restart one; journalctl -u microvm@<guest> -f for its console"

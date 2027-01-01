@@ -1,7 +1,7 @@
 # mailroom-tunnel — the WireGuard link between the broadcast proxy and
 # broadcast. One file for both ends; a host says which end it is:
 #
-#     calamoose.mailroomTunnel = { enable = true; role = "proxy"; };       the public server
+#     calamoose.mailroomTunnel = { enable = true; role = "proxy"; };       the public way in
 #     calamoose.mailroomTunnel = { enable = true; role = "broadcast"; };   the stream box
 #
 # (modules/mailroom-proxy sets the first, modules/mailroom's
@@ -10,36 +10,69 @@
 #
 #     ip.tunnel                 10.3.10.0/30: the proxy is .1, broadcast .2
 #     broadcastProxy.port       the proxy's WireGuard port (udp), opened there
-#     broadcastProxy.endpoint   the proxy's public IPv4, what broadcast dials
+#     broadcastProxy.endpoint   the proxy's public name (or IPv4), what broadcast
+#                               dials
 #     broadcastProxy.publicKeys both ends' public keys
+#     broadcastProxy.feedPorts  the ingest ports the proxy passes on ("Remote
+#     ip.tunnel.senders         feeds" below), and the addresses it gives the
+#                               senders
 #
 # broadcast sits on DHCP behind the studio's router and nothing is forwarded
 # to it, so it is the end that dials (and keeps the router's mapping alive:
-# persistentKeepalive); the proxy has the public address and listens.
+# persistentKeepalive); the proxy has the public address and listens. (At the
+# office that address is the router's, which forwards the port to the proxy.)
+# An endpoint that is a name is looked up again every five minutes, by a unit
+# that runs beside everything else: no resolver holds up a boot or a switch.
 #
 # ── What crosses it ─────────────────────────────────────────────────────────
-# One thing: TCP connections that the mailroom-proxy service on the proxy
-# opens to mailroom's dashboard on broadcast (10.3.10.2:8740), and their
-# answers. That is not what a WireGuard interface does by itself. On
+# Two things: TCP connections that the mailroom-proxy service on the proxy
+# opens to mailroom's dashboard on broadcast (10.3.10.2:8740), and remote
+# feeds on the ports of feedPorts, with their answers. That is not what a
+# WireGuard interface does by itself. On
 # broadcast every port a service opens is open on every interface (sshd, the
 # ingests, the obs-websocket gateway, multichat, whose /api/giveaway takes any
 # private source address, chat-cards), and on the proxy any local process can
 # send into an interface. So each end gets a fence, in the firewall:
 #
-#   broadcast   in over the tunnel: answers, and tcp 8740 from the proxy's
-#               address. Nothing else, whatever the host has open.
+#   broadcast   in over the tunnel: answers, tcp 8740 from the proxy's
+#               address, and feedPorts from the senders' addresses. Nothing
+#               else, whatever the host has open.
 #   proxy       in over the tunnel: answers only. Out into the tunnel: new
 #               connections to 10.3.10.2:8740 by the user "mailroom-proxy"
 #               only; a Caddy that was taken over, or any other process on
 #               that box, gets "no route to host".
-#   both        nothing is forwarded into or out of the tunnel, and the other
-#               end's tunnel address is reached through the tunnel or not at
-#               all (see below).
+#               Forwarded: the feeds, from the outside to broadcast's
+#               feedPorts, and their answers. Nothing else, on any interface:
+#               the box is no router for the network it stands in.
+#   both        the other end's tunnel address is reached through the tunnel
+#               or not at all (see below). broadcast forwards nothing into or
+#               out of it.
+#
+# ── Remote feeds ────────────────────────────────────────────────────────────
+# What arrives at the proxy on a port of broadcastProxy.feedPorts goes on to
+# the same port of broadcast, packet by packet. The proxy opens none of it: it
+# does not know the ingests or their passwords, and TLS (RTMPS) ends on
+# broadcast. mailroom's own check of user and password is the only door, as it
+# is for a feed on the LAN.
+#   The sender   keeps an address of its own. The proxy gives each sender one
+#              out of ip.tunnel.senders, always the same one (the kernel
+#              derives it from the real address). If they all arrived as
+#              10.3.10.1, mailroom's lockout would shut every remote feed out
+#              after one stranger's six wrong passwords. The dashboard
+#              therefore shows 198.18.x.x for a remote feed;
+#                  sudo mailroom-feeds
+#              on the proxy says which real address that is, while it sends.
+#   Sizes      an SRT packet with the usual 1316 bytes of video is 1360 bytes
+#              and fits into the tunnel's 1420. Encoders set to 1456 are
+#              1500: they get cut in two or told to send less, which works
+#              but costs; leave pkt_size=1316 in the address. TCP agrees on
+#              its size by itself.
+#   IPv4 only  as the tunnel.
 #
 # The tunnel addresses are never routed anywhere else. While wg-mailroom does
 # not exist (its unit stopped for a switch, failed, or not yet started at
 # boot) the route to the other end's address is the host's default route: the
-# proxy's daemon would send the proxy token in clear towards Hetzner's gateway,
+# proxy's daemon would send the proxy token in clear towards the router,
 # to whatever answers there for 10.3.10.2. So each end also refuses, on every
 # other interface, packets to the other end's tunnel address (rejected on the
 # way out) and from it (dropped on the way in).
@@ -69,8 +102,11 @@
 # away, and holds the upstream token anyway: a proxy that is taken over as root
 # is a full operator of the stream, with what an admin account of the proxy
 # has on top: the plugins and the OBS desktop (the proxy host's header,
-# "Trust", says what those reach). What still holds then is broadcast's side:
-# the proxy reaches the dashboard and nothing else on that box or behind it.
+# "Trust", says what those reach). It can also read the passwords of SRT feeds
+# as they pass (SRT carries them in the open; RTMPS does not) and try
+# passwords under as many sender addresses as it likes, past the lockout.
+# What still holds then is broadcast's side: the proxy reaches the dashboard
+# and the ingests of feedPorts, and nothing else on that box or behind it.
 #
 # ── Keys, and the two deploys ───────────────────────────────────────────────
 # Each box makes its own private key at the first start
@@ -88,8 +124,8 @@
 #
 # ── Why the scripted WireGuard units ────────────────────────────────────────
 # nixpkgs has two WireGuard backends behind networking.wireguard.interfaces.
-# On a systemd-networkd host (the proxy: machines/modules/hetzner-cloud sets
-# networking.useNetworkd) the networkd one is the default, and it refuses
+# On a systemd-networkd host (networking.useNetworkd; neither end is one
+# today) the networkd one is the default, and it refuses
 # generatePrivateKeyFile at evaluation ("cannot be used with networkd"): the
 # key would have to exist before networkd starts. It refuses preSetup the
 # same way, which is where this module checks the firewall before there is
@@ -129,6 +165,22 @@
     broadcast = "broadcast";
   };
 
+  # Remote feeds: [{proto; port;}], empty when the proxy passes none on.
+  feeds =
+    map (port: {
+      proto = "udp";
+      inherit port;
+    })
+    settings.feedPorts.udp
+    ++ map (port: {
+      proto = "tcp";
+      inherit port;
+    })
+    settings.feedPorts.tcp;
+  hasFeeds = feeds != [];
+  relays = isProxy && hasFeeds;
+  feedsText = lib.concatMapStringsSep ", " (f: "${toString f.port}/${f.proto}") feeds;
+
   wg = cfg.interface;
   # The other end's tunnel address: the only address this host sends to
   # through the tunnel, and one it must never send to any other way.
@@ -163,10 +215,16 @@
   ipv6 = config.networking.enableIPv6;
 
   # One part of a dotted IPv4 address, 0 to 255 and without a leading zero.
-  # Anything else is a host name to wg, which it then tries to resolve: with
-  # WG_ENDPOINT_RESOLUTION_RETRIES=infinity a peer unit that holds up a switch
-  # and the boot for as long as no resolver answers.
+  # Anything else is a host name to wg, which it then tries to resolve, with
+  # WG_ENDPOINT_RESOLUTION_RETRIES=infinity. In nixpkgs' ordinary peer unit
+  # that holds up a switch and the boot for as long as no resolver answers, so
+  # an endpoint that is a name gets the refreshing one (peers, below), which
+  # nothing waits for.
   octet = "(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])";
+  isIPv4 = value: builtins.match "${octet}(\\.${octet}){3}" value != null;
+  # A name that is looked up: letters in its last part, so that a mistyped
+  # address is not taken for one.
+  isName = value: builtins.match "([a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?\\.)+[a-zA-Z]([a-zA-Z0-9-]*[a-zA-Z0-9])?" value != null;
 
   # A WireGuard public key as `wg pubkey` prints it: 32 bytes in base64.
   isKey = key: builtins.match "[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=" key != null;
@@ -185,12 +243,14 @@
   #
   #     mailroom-tunnel-in     INPUT   -i wg-mailroom
   #     mailroom-tunnel-out    OUTPUT  -o wg-mailroom     (proxy only)
-  #     mailroom-tunnel-fwd    FORWARD -i and -o wg-mailroom
+  #     mailroom-tunnel-fwd    FORWARD -i and -o wg-mailroom; on a proxy that
+  #                            passes feeds on, all of FORWARD
   #
   # each jumped to from the FIRST rule of its built-in chain, so a packet on
   # the tunnel is decided there, before nixos-fw and whatever else is in that
-  # chain, and no packet on any other interface ever enters one of them: the
-  # fence cannot take SSH on the LAN (or anything else) away.
+  # chain, and no packet to or from this host itself on another interface ever
+  # enters one of them: the fence cannot take SSH on the LAN (or anything
+  # else) away.
   # Two more first rules (IPv4 only) keep the other end's tunnel address off
   # every other interface, for the time the tunnel interface does not exist
   # (header, "What crosses it"):
@@ -263,6 +323,40 @@
         echo "mailroom-tunnel: $ipt could not add to $builtin: $*" >&2
     }
   '';
+
+  # ---- Remote feeds, on the proxy --------------------------------------------
+  # Two chains in the nat table, rebuilt like the fence's (one commit each):
+  #
+  #     mailroom-feeds-to      PREROUTING   a feed for this box goes to broadcast
+  #     mailroom-feeds-from    POSTROUTING  and gets its sender's address there
+  #
+  # Neither decides what may pass: mailroom-tunnel-fwd does. When one of them
+  # is refused or missing, remote feeds do not work and nothing else changes:
+  # without the first a feed ends on this box, where nothing listens, and
+  # without the second WireGuard on broadcast drops it for its source address.
+  # --persistent is what ties a sender to one address, whatever port it uses.
+  feedRules = ''
+    # ---- mailroom-tunnel: remote feeds (${feedsText}) go on to broadcast ----
+    if ! iptables-restore -w --noflush <<'EOF'
+    *nat
+    :mailroom-feeds-to - [0:0]
+    :mailroom-feeds-from - [0:0]
+    ${lib.concatMapStringsSep "\n" (f: "-A mailroom-feeds-to -p ${f.proto} --dport ${toString f.port} -j DNAT --to-destination ${net.broadcast}") feeds}
+    -A mailroom-feeds-from -m conntrack --ctstate DNAT -j SNAT --to-source ${net.senders.first}-${net.senders.last} --persistent
+    COMMIT
+    EOF
+    then
+      echo "mailroom-tunnel: iptables refused the rules for remote feeds: no feed is passed on until a firewall reload succeeds" >&2
+    fi
+    for hook in \
+      "PREROUTING ! -i ${wg} -m addrtype --dst-type LOCAL -j mailroom-feeds-to" \
+      "POSTROUTING -o ${wg} -j mailroom-feeds-from"; do
+      # shellcheck disable=SC2086 # the words of a rule
+      iptables -w -t nat -C $hook 2>/dev/null ||
+        iptables -w -t nat -A $hook ||
+        echo "mailroom-tunnel: iptables could not add to nat: $hook" >&2
+    done
+  '';
   # One call of mailroom_tunnel_chain. `rules` is iptables-restore text, whose
   # lines must start in the first column (its "#" lines are comments, and stay
   # in the script).
@@ -301,6 +395,11 @@
       # then asks for the proxy token on every request.
       -A ${chainIn} -p tcp -s ${net.proxy} -d ${dashboard} -j ACCEPT
     ''
+    + lib.optionalString (!isProxy && hasFeeds) ''
+      # Remote feeds, from the addresses the proxy gives their senders. mailroom
+      # asks each for the ingest's password.
+      ${lib.concatMapStringsSep "\n" (f: "-A ${chainIn} -p ${f.proto} -s ${net.senders.subnet} -d ${net.broadcast} --dport ${toString f.port} -j ACCEPT") feeds}
+    ''
     + (
       if isProxy
       then ''
@@ -309,7 +408,7 @@
       ''
       else ''
         # Everything else, whatever the host's firewall has open: sshd, the
-        # ingests, the obs-websocket gateway, multichat, chat-cards, ping.
+        # other ingests, the obs-websocket gateway, multichat, chat-cards, ping.
       ''
     )
     + ''
@@ -335,12 +434,25 @@
       -A ${chainOut} -j REJECT --reject-with icmp-admin-prohibited
     '';
 
-  # Through this host, either family. Neither host forwards today
+  # Through this host, either family. broadcast does not forward
   # (net.ipv4.ip_forward is off); this keeps the tunnel shut as a route when a
   # module turns forwarding on for something else.
   fwd = ''
     # Nothing is routed into the tunnel or out of it: it is no way into the
     # network behind either end.
+    -A ${chainFwd} -j DROP
+  '';
+  # On a proxy that passes feeds on, forwarding is on, for the whole host: this
+  # chain then takes everything that is forwarded, whatever its interfaces.
+  # Only what mailroom-feeds-to redirected is let in (ctstate DNAT), so a
+  # machine beside the proxy cannot use it as a route to broadcast's address.
+  fwdFeeds = ''
+    # The later packets of a feed, and broadcast's answers.
+    -A ${chainFwd} -o ${wg} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    -A ${chainFwd} -i ${wg} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+    # A new feed, to one of broadcast's ingests.
+    ${lib.concatMapStringsSep "\n" (f: "-A ${chainFwd} ! -i ${wg} -o ${wg} -p ${f.proto} -d ${net.broadcast} --dport ${toString f.port} -m conntrack --ctstate DNAT -j ACCEPT") feeds}
+    # Nothing else is routed through this host.
     -A ${chainFwd} -j DROP
   '';
 
@@ -384,24 +496,34 @@
     ++ [
       {
         name = chainFwd;
-        jumps = [["FORWARD" "-i" wg] ["FORWARD" "-o" wg]];
+        jumps =
+          if relays
+          then [["FORWARD"]]
+          else [["FORWARD" "-i" wg] ["FORWARD" "-o" wg]];
         rules = {
-          iptables = fwd;
+          iptables =
+            if relays
+            then fwdFeeds
+            else fwd;
           ip6tables = fwd;
         };
       }
     ];
   # The other end's address has no IPv6 twin, so these are IPv4 only.
-  strayHooks = [
-    # Anything this host sends to the other end's address on another
-    # interface (only possible while ${wg} does not exist, when the default
-    # route would take it): refused here, at once, with an error to the
-    # sender.
-    ["OUTPUT" "!" "-o" wg "-d" "${otherAddress}/32" "-j" "REJECT" "--reject-with" "icmp-admin-prohibited"]
-    # Anything that arrives on another interface claiming the other end's
-    # address: not the other end.
-    ["INPUT" "!" "-i" wg "-s" "${otherAddress}/32" "-j" "DROP"]
-  ];
+  # On broadcast the senders' range is treated the same: it lives in the tunnel.
+  strayAddresses = ["${otherAddress}/32"] ++ lib.optional (!isProxy && hasFeeds) net.senders.subnet;
+  strayHooks =
+    lib.concatMap (address: [
+      # Anything this host sends to the other end's address on another
+      # interface (only possible while ${wg} does not exist, when the default
+      # route would take it): refused here, at once, with an error to the
+      # sender.
+      ["OUTPUT" "!" "-o" wg "-d" address "-j" "REJECT" "--reject-with" "icmp-admin-prohibited"]
+      # Anything that arrives on another interface claiming the other end's
+      # address: not the other end.
+      ["INPUT" "!" "-i" wg "-s" address "-j" "DROP"]
+    ])
+    strayAddresses;
   fenceHooks = ipt:
     lib.concatMap (
       chain: map (jump: jump ++ ["-j" chain.name]) chain.jumps
@@ -419,7 +541,8 @@
         lib.concatMapStrings (chain: fenceChain ipt chain.name chain.rules.${ipt}) fenceChains
         + lib.concatMapStrings (fenceHook ipt) (fenceHooks ipt)
     )
-    fenceFamilies;
+    fenceFamilies
+    + lib.optionalString relays feedRules;
 
   # ---- The fence, nftables ---------------------------------------------------
   # The same decisions as a table of its own. Its chains hook in ahead of the
@@ -596,7 +719,7 @@
           fi
           echo "  broadcastProxy.publicKeys.${cfg.role} = \"$public\";"
           ${lib.optionalString isProxy ''
-        echo "and broadcastProxy.endpoint = \"<this server's public IPv4, from the Hetzner Cloud Console>\";"
+        echo "(broadcastProxy.endpoint${lib.optionalString (settings.endpoint != null) ", ${settings.endpoint} today,"} is where broadcast dials: it must lead to this box.)"
       ''}
           echo "commit, and deploy BOTH hosts, ${hostOf.proxy} and ${hostOf.broadcast}:"
           echo "each end only talks to the key the other was built with."
@@ -616,12 +739,40 @@
       } >&2
     '';
   };
+
+  # ---- mailroom-feeds --------------------------------------------------------
+  # Who sends what right now, out of the kernel's connection table.
+  feedList = pkgs.writeShellApplication {
+    name = "mailroom-feeds";
+    runtimeInputs = [pkgs.conntrack-tools pkgs.gawk];
+    text = ''
+      # mailroom-feeds: the remote feeds that pass through this box, one line
+      # each: the sender's real address, the port, and the address broadcast
+      # (its dashboard, its lockouts) knows the sender by.
+      if [ "$(id -u)" -ne 0 ]; then
+        exec sudo -- "$0" "$@"
+      fi
+      printf '%-22s %-10s %s\n' "SENDER" "PORT" "ON BROADCAST"
+      for proto in udp tcp; do
+        conntrack -L -p "$proto" --dst-nat ${net.broadcast} 2>/dev/null || true
+      done | awk '{
+        n = 0
+        for (i = 1; i <= NF; i++) {
+          split($i, kv, "=")
+          if (kv[1] == "src" || kv[1] == "dst" || kv[1] == "sport" || kv[1] == "dport") v[++n] = kv[2]
+        }
+        # the original direction (1-4: src dst sport dport), then the answers (5-8)
+        printf "%-22s %-10s %s\n", v[1] ":" v[3], v[4] "/" $1, v[6]
+      }'
+    '';
+  };
 in {
   options.calamoose.mailroomTunnel = {
     enable = lib.mkEnableOption ''
       this host's end of the WireGuard tunnel between the broadcast proxy and
       broadcast, with the firewall rules that let nothing cross it but the
-      proxy's requests to mailroom's dashboard'';
+      proxy's requests to mailroom's dashboard and the remote feeds of
+      `broadcastProxy.feedPorts`'';
 
     role = lib.mkOption {
       type = lib.types.enum ["proxy" "broadcast"];
@@ -629,10 +780,11 @@ in {
       description = ''
         Which end this host is. "proxy" is the public server: it takes
         `ip.tunnel.proxy`, listens on `broadcastProxy.port` (opened in the
-        firewall), and only its user `mailroom-proxy` may send into the tunnel.
+        firewall), and only its user `mailroom-proxy` may send into the tunnel;
+        what arrives on `broadcastProxy.feedPorts` it passes on to broadcast.
         "broadcast" is the stream box: it takes `ip.tunnel.broadcast`, dials
         `broadcastProxy.endpoint`, and lets the proxy reach `dashboardPort` and
-        nothing else. No default: a host that enables the tunnel says which.
+        the feed ports, nothing else. No default: a host that enables the tunnel says which.
       '';
     };
 
@@ -651,8 +803,8 @@ in {
       default = 8740;
       readOnly = true;
       description = ''
-        The one port that is reachable through the tunnel: mailroom's dashboard
-        and API on broadcast. Read-only, because both ends are built from it
+        The one port the proxy itself may reach through the tunnel: mailroom's
+        dashboard and API on broadcast. Read-only, because both ends are built from it
         and have to agree: broadcast's firewall admits it, the proxy's lets its
         daemon out to it, and the proxy's upstream URL names it. modules/mailroom
         asserts that `services.mailroom.api.port` is this number. To move the
@@ -673,11 +825,19 @@ in {
       }
       {
         assertion = isProxy || otherKey == null || settings.endpoint != null;
-        message = "settings.nix: broadcastProxy.endpoint must be set once broadcastProxy.publicKeys.proxy is. broadcast is the end that dials, and has nothing to dial without the proxy's public IPv4.";
+        message = "settings.nix: broadcastProxy.endpoint must be set once broadcastProxy.publicKeys.proxy is. broadcast is the end that dials, and has nothing to dial without the proxy's public name or IPv4.";
       }
       {
-        assertion = settings.endpoint == null || builtins.match "${octet}(\\.${octet}){3}" settings.endpoint != null;
-        message = "settings.nix: broadcastProxy.endpoint (${toString settings.endpoint}) must be the proxy's public IPv4 address alone: four numbers from 0 to 255 without leading zeros, no port (that is broadcastProxy.port) and not a name.";
+        assertion = settings.endpoint == null || isIPv4 settings.endpoint || isName settings.endpoint;
+        message = "settings.nix: broadcastProxy.endpoint (${toString settings.endpoint}) must be the proxy's public host name, or its public IPv4 address (four numbers from 0 to 255 without leading zeros), without a port (that is broadcastProxy.port).";
+      }
+      {
+        assertion = !hasFeeds || !nftables;
+        message = "calamoose.mailroomTunnel passes remote feeds on (settings.nix, broadcastProxy.feedPorts) with the iptables firewall only; this host uses nftables (networking.firewall.backend).";
+      }
+      {
+        assertion = !relays || lib.intersectLists settings.feedPorts.tcp config.networking.firewall.allowedTCPPorts ++ lib.intersectLists settings.feedPorts.udp config.networking.firewall.allowedUDPPorts == [];
+        message = "settings.nix: broadcastProxy.feedPorts names a port that this host, the proxy, serves itself: it would go to broadcast and never reach the service here.";
       }
       {
         assertion = lib.all (key: key == null || isKey key) (lib.attrValues settings.publicKeys);
@@ -706,11 +866,17 @@ in {
       # port the kernel gives it, through the router's NAT.
       listenPort = lib.mkIf isProxy settings.port;
       preSetup = fenceCheck;
+      # An endpoint that is a name: a unit of its own sets it, and again every
+      # five minutes, so that the tunnel follows a new address (and waits for
+      # a resolver without anything waiting for it).
+      dynamicEndpointRefreshSeconds =
+        lib.mkIf (!isProxy && settings.endpoint != null && !isIPv4 settings.endpoint)
+        (lib.mkDefault 300);
       # No peer until the other end's key is known: the interface exists and
       # has its address, and WireGuard drops everything for want of a peer.
-      # allowedIPs is the other end's single address: WireGuard accepts no
-      # packet from the peer under another source and sends it no other
-      # destination (and the route this makes is that one address).
+      # allowedIPs is the other end's address (on broadcast also the senders'
+      # range): WireGuard accepts no packet from the peer under another source
+      # and sends it no other destination, and that is all it makes routes for.
       peers =
         if isProxy
         then
@@ -725,8 +891,10 @@ in {
           lib.optional (otherKey != null && settings.endpoint != null) {
             name = "proxy";
             publicKey = otherKey;
-            allowedIPs = ["${net.proxy}/32"];
+            # The proxy, and the addresses it gives the senders of feeds.
+            allowedIPs = ["${net.proxy}/32"] ++ lib.optional hasFeeds net.senders.subnet;
             endpoint = "${settings.endpoint}:${toString settings.port}";
+            dynamicEndpointRefreshRestartSeconds = 10;
             # broadcast never speaks first inside the tunnel (it only
             # answers), and the router forgets an idle UDP mapping within a
             # minute or so: without this the proxy could not reach it. It is
@@ -788,6 +956,10 @@ in {
       '';
     };
 
-    environment.systemPackages = [tunnelKey];
+    # A proxy that passes feeds on is a router for them (the fence's forward
+    # chain: and for nothing else). IPv4 only.
+    boot.kernel.sysctl = lib.mkIf relays {"net.ipv4.ip_forward" = 1;};
+
+    environment.systemPackages = [tunnelKey] ++ lib.optional relays feedList;
   };
 }

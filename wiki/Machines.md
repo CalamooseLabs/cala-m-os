@@ -36,7 +36,7 @@ flowchart TD
 | `FW13-11XXP`  | Framework 13, 11th-gen Intel                                      | —          | —          | `framework-11th-gen-intel`              | **yes**           |
 | `FW13-12XXP`  | Framework 13, 12th-gen Intel                                      | —          | —          | `framework-12th-gen-intel`              | **yes**           |
 | `FW16-AMD-AI` | Framework 16 AMD + NVIDIA 5070                                    | nvidia-gpu | —          | `framework-16-amd-ai-300-series-nvidia` | **yes**           |
-| `HETZNER-CPX` | Hetzner Cloud CPX (AMD EPYC KVM guest, x86_64; `cala-web` and `broadcast-proxy`, each on a CPX02 of its own) | —          | —          | — (hetzner-cloud module)                | no                |
+| `HETZNER-CPX` | Hetzner Cloud CPX (AMD EPYC KVM guest, x86_64; `cala-web`, on a CPX02) | —          | —          | — (hetzner-cloud module)                | no                |
 | `HETZNER-CLOUD` | Hetzner Cloud CCX (AMD KVM guest, x86; `tci-cloud`)             | —          | —          | — (hetzner-cloud module)                | no                |
 | `MS-01`       | Minisforum MS-01                                                  | —          | —          | —                                       | no                |
 | `MS-02`       | Minisforum MS-02 + RTX Pro 4000                                   | nvidia-gpu | —          | —                                       | no                |
@@ -44,7 +44,8 @@ flowchart TD
 | `TCI-LOCAL`   | The Cobblemon Initiative LAN box (`tci-private`)                   | —          | —          | —                                       | no                |
 | `TRX50-AI`    | ASUS Pro WS TRX50-Sage, Threadripper 7960X, RTX 5090 + RX 9060 XT + W7600 PRO (`tci-ai`; the board of `TRX50-SAGE` with other drives and cards) | nvidia-gpu | — | — | no                |
 | `TRX50-SAGE`  | ASUS Pro WS TRX50-Sage, Threadripper 7960X, RTX PRO 4000 Blackwell + RX 9060 (`broadcast` until it moved to `B760-BROADCAST`; no host uses it now) | nvidia-gpu, amd-gpu | — | —                         | no                |
-| `ZIMA`        | Zima Board 2                                                      | —          | —          | —                                       | no                |
+| `ZIMA`        | Zima Board 2, root in RAM (`ai`, `ephemeral`)                     | —          | —          | —                                       | no                |
+| `ZIMA-PROXY`  | Zima Board 2 1664 with an ext4 root that stays (`broadcast-proxy`) | —          | —          | —                                       | no                |
 
 Most pin `boot.kernelPackages = pkgs.linuxPackages_latest` (the two FW13 Intel laptops rely on their nixos-hardware modules instead).
 

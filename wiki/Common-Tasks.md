@@ -137,20 +137,20 @@ Default is `"offline"` (agenix; `true` means the same). Currently `false` on `ba
 
 ## Deploy the broadcast proxy
 
-`broadcast-proxy` is never rebuilt on the box: it takes the private `mailroom` input, holds no GitHub token, and has 1 GB of RAM. From devbox, in `/etc/nixos`, as root (only root's nix holds the token; `--preserve-env=SSH_AUTH_SOCK` lets root's ssh use your agent's YubiKey key):
+`broadcast-proxy` is never rebuilt on the box: it takes the private `mailroom` input, and holds no GitHub token. From devbox, in `/etc/nixos`, as root (only root's nix holds the token; `--preserve-env=SSH_AUTH_SOCK` lets root's ssh use your agent's YubiKey key):
 
 ```bash
 sudo --preserve-env=SSH_AUTH_SOCK nixos-rebuild switch --flake .#broadcast-proxy \
-  --target-host hub@<ipv4> --sudo
+  --target-host hub@<address> --sudo
 ```
 
-Never `--build-host`: that makes the box build. A switch, a restart of the daemon and a reboot sign nobody out, as long as the gateway can write its files. When `sudo mailroom-proxy status` shows a `PROBLEM` line with "cannot be written" (a full disk), make room first (`df -h /var/lib/mailroom-proxy`) and do **not** restart or reboot: a restart reads the files as they were when the disk filled, so people who signed in since are signed out, locks set since are gone and sessions revoked since are valid again (mailroom's `docs/PROXY.md`, "When the disk is full" and "Troubleshooting"). The first install (nixos-anywhere from Hetzner's Rescue system, with `--build-on local`), the bring-up of the tunnel, the credential and the first account, and a reinstall are in the header of `hosts/broadcast-proxy/configuration.nix`.
+`<address>` is the box's LAN address beside it, and `stream.thecompany.inc` from anywhere else (the office's router then has to forward tcp 22). Never `--build-host`: that makes the box build. A switch, a restart of the daemon and a reboot sign nobody out, as long as the gateway can write its files. When `sudo mailroom-proxy status` shows a `PROBLEM` line with "cannot be written" (a full disk), make room first (`df -h /var/lib/mailroom-proxy`) and do **not** restart or reboot: a restart reads the files as they were when the disk filled, so people who signed in since are signed out, locks set since are gone and sessions revoked since are valid again (mailroom's `docs/PROXY.md`, "When the disk is full" and "Troubleshooting"). The first install (nixos-anywhere over ssh, with `--build-on local`), the bring-up of the tunnel, the credential and the first account, and a reinstall are in the header of `hosts/broadcast-proxy/configuration.nix`.
 
 ---
 
 ## The sign-in gateway: accounts, locks, log
 
-Everything is `sudo mailroom-proxy …` on `broadcast-proxy`, over SSH (`ssh hub@<ipv4>`; one YubiKey touch per connection). `sudo mailroom-proxy status` is the first thing to run when something is off: the daemon, whether `broadcast` answers and takes the token, the accounts, the logs. `mailroom-proxy <command> --help` has every flag.
+Everything is `sudo mailroom-proxy …` on `broadcast-proxy`, over SSH (`ssh hub@<address>`; one YubiKey touch per connection). `sudo mailroom-proxy status` is the first thing to run when something is off: the daemon, whether `broadcast` answers and takes the token, the accounts, the logs. `mailroom-proxy <command> --help` has every flag.
 
 **Add an account.** The prompts need a terminal, so log in first or use `ssh -t`:
 
@@ -266,6 +266,7 @@ sudo mv /var/lib/private/multichat /var/lib/private/multichat.moved-<date>    # 
 | One browser says the connection to `https://stream.thecompany.inc/` was refused, others get the page | That address holds 64 connections to the proxy's ports 80 and 443: the firewall's cap per address (an IPv4 address, an IPv6 `/64`). On the proxy, `sudo iptables -vnL nixos-fw 1` shows the SYNs the rule refused; the header of `hosts/broadcast-proxy/configuration.nix`, "Day to day", has the line that counts connections per address. [[Networking|Networking]], "One address, 64 connections" |
 | `https://stream.thecompany.inc/` does not answer at all, and `systemctl status caddy` on the proxy says "start-limit-hit" | Caddy was killed again and again (the kernel does that to a process when the memory is full, for example under a flood from many addresses, which the cap per address does not stop), and nixpkgs' start limit for it, ten starts within four hours, keeps it down. `sudo systemctl reset-failed caddy && sudo systemctl start caddy`; a plain start or restart is refused until then. Nobody was signed out |
 | `sudo mailroom-proxy status` on `broadcast-proxy` shows "cannot be written" | The disk is full: make room, do not restart or reboot (above, and mailroom's `docs/PROXY.md`, "When the disk is full") |
+| A remote feed (SRT or RTMPS from outside) does not reach `broadcast` | On the proxy, `sudo mailroom-feeds` while the encoder tries: nothing listed means it does not get that far (the office router's forwards for `8890/udp` and `1936/tcp`, the DNS record); listed means it reaches the tunnel (`sudo wg show wg-mailroom`), or `broadcast` refuses its password (the dashboard's Security panel shows it locked under its `198.18.x.x`) |
 | A plugin on `broadcast` installs but will not start | Its static service still holds the port: the id is not in `calamoose.mailroom.plugins.replaceStatic` yet (above) |
 | `non-vm.nix` applied to a VM | `machine_type` typed lowercase `"vm"` — use `"VM"` exactly (the guard is case-sensitive) |
 | Persona indicator missing in waybar | Host is single-user, so `userSwitching.enable` is false (expected) |

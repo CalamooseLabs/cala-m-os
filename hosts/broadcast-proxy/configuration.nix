@@ -1,28 +1,40 @@
 ##################################
 #                                #
 #   Broadcast Proxy (hub)        #
-#   Hetzner Cloud CPX02          #
-#   (x86_64, 1 GB RAM)           #
+#   Zima Board 2 1664            #
+#   (at the office)              #
 #                                #
 #  The public way in to          #
-#  broadcast's mailroom          #
-#  dashboard: people sign in     #
+#  broadcast: people sign in     #
 #  here with an account, and     #
-#  what they do reaches the      #
-#  stream box through a          #
-#  WireGuard tunnel.             #
+#  what they do on mailroom's    #
+#  dashboard reaches the stream  #
+#  box through a WireGuard       #
+#  tunnel. Remote video feeds    #
+#  take the same tunnel.         #
 #                                #
 ##################################
 #
 # What this box is: https://stream.thecompany.inc/ (the name is settings.nix,
-# broadcastProxy.domain). A small public server that ends https (Caddy), signs
+# broadcastProxy.domain). A small box behind the office's router, which
+# forwards the ports below to it. It ends https (Caddy), signs
 # people in with an account of their own (mailroom-proxy: a password, and a
 # code from an authenticator app where the account has one), and passes what
 # they do on to mailroom's dashboard on broadcast through a WireGuard tunnel
 # that broadcast dials. modules/mailroom-proxy says what runs here and how a
 # request travels; modules/mailroom-tunnel has the tunnel and its fence.
-# The stream itself does not come this way: the feeds and the remote-control
-# apps go to broadcast directly (hosts/broadcast, "From outside the LAN").
+# Remote video feeds come this way too: a guest's encoder, or the phone out of
+# the house, sends to stream.thecompany.inc, and this box passes the packets
+# through the tunnel to broadcast's ingests without opening them (SRT on
+# 8890/udp, RTMPS on 1936/tcp; modules/mailroom-tunnel, "Remote feeds"). The
+# show itself goes from broadcast straight to Twitch and YouTube, and
+# remote-control apps (obs-websocket) stay on the studio's LAN.
+#
+# What a remote feed costs the office's line: its bitrate twice, once down and
+# once up, and about 8 % more on the way up (the tunnel's wrapping). A feed of
+# 8 Mbit/s takes 8.3 down and 8.7 up. When the office's line or power is out,
+# the dashboard from outside and every remote feed are gone; the studio's own
+# feeds and the show are not touched.
 #
 # Trust, both ways:
 #   - An account here is a FULL OPERATOR of the stream. mailroomd knows no
@@ -41,15 +53,20 @@
 #     with every service on that box. services.mailroom.api.proxyDesktop =
 #     false on broadcast takes the desktop from the admins too.
 #   - Root on this box is as much as an admin: it holds the upstream token and
-#     makes accounts, admins among them. So is the Hetzner account: its web
-#     console lands in a shell as hub (below, "Headless"), and Rescue mounts
-#     the disk. Keep a second factor on that account.
+#     makes accounts, admins among them. So is whoever can take the box in
+#     their hands: the disk is not encrypted. Put it where visitors are not.
 #   - What still holds when this box is taken over: broadcast's side of the
-#     tunnel. This box reaches tcp 8740 there, the dashboard, and nothing else
-#     on broadcast or behind it. On the dashboard it then acts as an admin
-#     does, so the bullet on admins says what that reaches (nothing through
-#     the OBS desktop once api.proxyDesktop is false on broadcast). What to
-#     do then, in order, is "When this box may be taken over" below.
+#     tunnel. This box reaches tcp 8740 there, the dashboard, and the ingests
+#     of broadcastProxy.feedPorts, and nothing else on broadcast or behind it.
+#     An ingest wants its own password, but this box sees the ones SRT feeds
+#     bring along. On the dashboard it then acts as an admin does, so the
+#     bullet on admins says what that reaches (nothing through the OBS desktop
+#     once api.proxyDesktop is false on broadcast). What to do then, in order,
+#     is "When this box may be taken over" below.
+#   - It stands in the office's network and is reached from the Internet. What
+#     is next to it there could be reached from it by somebody who took it
+#     over: give it a network of its own on the router (a VLAN that may go
+#     out and nowhere else) where the router can do that.
 #   - This box holds no secret of this repository: no Proton PAT, no GitHub
 #     token, no agenix identity (enableSecrets = false). What it holds is
 #     made on it (the accounts, sessions and logs, the tunnel key) or copied
@@ -65,82 +82,92 @@
 #     key). This box holds no token and is not to get one: it faces the
 #     Internet. That rules out everything that evaluates the flake ON the
 #     box: `nixos-rebuild` there, the installer ISO's TUI, `cala-reinstall`.
-#   - 1 GB of RAM cannot run a nix build either (hosts/cala-web's header).
-# devbox evaluates and builds, and copies the closure over.
+# devbox evaluates and builds, and copies the closure over. <address> in the
+# commands here is the box's address: its LAN address beside it, and
+# stream.thecompany.inc from anywhere else, which needs the router's forward
+# for tcp 22 (step 4 below).
 #
 #   Updates:
 #     sudo --preserve-env=SSH_AUTH_SOCK nixos-rebuild switch --flake .#broadcast-proxy \
-#       --target-host hub@<ipv4> --sudo
+#       --target-host hub@<address> --sudo
 #   Never --build-host: that makes the box build. A switch signs nobody out,
 #   unless the disk is full ("Day to day" below).
 #
 # ── First install ───────────────────────────────────────────────────────────
-#   1. In the Hetzner Cloud Console create the server: x86, CPX02 (the
-#      smallest CPX; this is the machine cala-web runs on), any placeholder
-#      image, NO Volumes attached. CPX boots UEFI, which the disk layout needs
-#      (machines/workstations/HETZNER-CPX; the CX line is legacy BIOS: do not
-#      use it). Note the server's IPv4.
-#   2. DNS, BEFORE the first start: an A record for stream.thecompany.inc
-#      to that IPv4, DNS-only (grey cloud on Cloudflare: proxied breaks the
-#      ACME challenge, and would put a third party in front of the sign-in).
-#      Check it: `dig +short stream.thecompany.inc @1.1.1.1`. Caddy asks
-#      Let's Encrypt for the certificate when it first starts; without the
-#      record that fails and is retried with a growing delay (step 6). No
-#      AAAA record: the box has no IPv6 until step 7.
-#   3. The Hetzner Cloud Firewall, if one is attached to the server, must
-#      pass, inbound:
-#        tcp 22      sshd
-#        tcp 80      Let's Encrypt's challenge, and the redirect to https
-#        tcp 443     the site
-#        udp 51820   WireGuard: broadcast dials in, from an address that
-#                    changes (a home line), so the source cannot be narrowed
-#      Not udp 443: HTTP/3 is off on this box. That is also all the box's own
-#      firewall opens. On tcp 80 and 443 it lets one address hold 64
-#      connections at a time and no more ("Day to day").
-#   4. Rescale the powered-off server UP for the install: "CPU and RAM only"
-#      to a CPX with 4 GB or more (this leaves the disk at 20 GB, so it can
-#      scale back down). The installer of step 5 runs from RAM, and 1 GB
-#      cannot hold it.
-#   5. Enable Rescue (linux64) with your SSH key and reset the server into
-#      it. In the rescue shell: `ls /sys/firmware/efi` (it exists: UEFI) and
-#      `lsblk` (/dev/sda is the only disk). Then on devbox, in /etc/nixos:
+# In the studio, before the box goes to the office: steps 1 to 3, and steps 1
+# to 4 of the bring-up, need nothing from the office. Any network with DHCP
+# does for the cable.
+#   1. The board ran `ai` before, and everything on it goes. Before that:
+#      - push what is not pushed in its checkouts, and copy what is to be kept
+#        off it (~/.claude among it);
+#      - take every YubiKey out of it. This box must not hold one.
+#      Afterwards, delete the Proton access token it had ("ai"; it opens the
+#      vault by itself) in Proton Pass, unless another box uses the same one:
+#      give that box a new one first. Its Claude sign-in and the GitHub key it
+#      used go the same way. The install discards the whole disk, but flash
+#      may keep old cells for a while, and a deleted token is worth nothing.
+#   2. In the board's firmware setup: boot by UEFI, and power on by itself when
+#      the power comes back.
+#   3. From devbox, in /etc/nixos, with the board running (`ai` as it is now,
+#      or any Linux that is reached by ssh with your key and sudo):
 #        sudo --preserve-env=SSH_AUTH_SOCK nix run github:nix-community/nixos-anywhere -- \
-#          --flake .#broadcast-proxy --target-host root@<ipv4> --build-on local
-#        ssh-keygen -R <ipv4>
-#        sudo ssh-keygen -R <ipv4>
-#      The last two lines forget the host keys this address had before (the
-#      Rescue system's, and on a reinstall the old installation's): in your
-#      list and in root's, because the updates run ssh as root (sudo
-#      nixos-rebuild) and root's ssh keeps its own, /root/.ssh/known_hosts.
-#      On a first install root has no entry yet, and the second line answers
-#      "not found" (or that the file is not there): that is fine.
-#      --build-on local is what keeps the private input off the server:
-#      devbox evaluates and builds the system, and the server is sent the
-#      finished closure. nixos-anywhere turns Rescue into a NixOS installer
-#      (kexec; add `--kexec-extra-flags -c` if that step fails with "Address
-#      not available"), applies this host's disk layout, which WIPES
-#      /dev/sda, and installs the full configuration in one pass. Never run
-#      it against an installed box by accident; updates are the nixos-rebuild
+#          --flake .#broadcast-proxy --target-host hub@<address> --build-on local
+#      --build-on local is what keeps the private input off the box: devbox
+#      evaluates and builds the system, and the box is sent the finished
+#      closure. nixos-anywhere starts an installer in the box's memory (kexec;
+#      add `--kexec-extra-flags -c` if that step fails with "Address not
+#      available"), applies this host's disk layout, which WIPES /dev/mmcblk0
+#      without asking again, and installs the full configuration. Nothing of
+#      the old system is carried over, its ssh host keys neither. Never run it
+#      against the installed proxy by accident; updates are the nixos-rebuild
 #      line above.
-#   6. The server reboots into this configuration, on DHCP. Check
-#      `ssh hub@<ipv4>`, then power off, rescale back down to CPX02 (CPU and
-#      RAM only) and power on. https://stream.thecompany.inc/ now shows the
-#      sign-in page with a valid certificate (nobody can sign in yet: there
-#      is no account). If the A record was added after the box came up, run
-#      `sudo systemctl restart caddy`: that skips what is left of the ACME
-#      retry delay, which can reach hours. Caddy logs errors only
-#      (`journalctl -u caddy`), so a certificate that was issued prints
-#      nothing.
-#   7. Addresses (calamoose.hetznerCloud below): ipv4Address = the server's
-#      IPv4 turns DHCP off. For IPv6 copy the /64 from the Cloud Console into
-#      ipv6Address, deploy, confirm `curl -6 https://ifconfig.co` from the
-#      box, and only THEN publish an AAAA record: Let's Encrypt validates
-#      over IPv6 first, so an AAAA record without working IPv6 breaks the
-#      certificate. The tunnel is IPv4 only either way. Over IPv6 the
-#      firewall's cap on connections ("Day to day") counts a /64 as one
-#      address, so a sender whose network is larger than that has 64
-#      connections for every /64 in it, which no single IPv4 sender has:
-#      publish an AAAA record when somebody needs one, not before.
+#      When `ai` does not come back from the kexec, or does not run: boot the
+#      installer stick, leave its menu for a shell, and use the same line with
+#      --target-host root@<address> (your key is on the stick; it takes no
+#      kexec then).
+#      The box restarts into this configuration. It may have a new address:
+#      look in the router. Then forget the old host keys, in your list and in
+#      root's (updates run ssh as root), and check the login:
+#        ssh-keygen -R <address>; sudo ssh-keygen -R <address>
+#        ssh hub@<address>
+#      On the studio's LAN nothing answers for stream.thecompany.inc yet, so
+#      Caddy has no certificate: it asks for one again when it starts at the
+#      office.
+#   4. At the office:
+#      - The router gives the box a fixed address (a DHCP reservation) and
+#        forwards to it:
+#          tcp 80      Let's Encrypt's challenge, and the redirect to https
+#          tcp 443     the dashboard
+#          udp 51820   WireGuard: broadcast dials in
+#          udp 8890    remote feeds over SRT
+#          tcp 1936    remote feeds over RTMPS
+#          tcp 22      sshd, to update the box from the studio. It takes
+#                      YubiKey keys only and no password. Leave it out and
+#                      every update is done at the office.
+#        Not udp 443: HTTP/3 is off on this box. On tcp 80 and 443 it lets one
+#        address hold 64 connections at a time and no more ("Day to day").
+#      - The router's own public address must be the one the Internet sees: what
+#        its status page shows and what `curl -4 https://ifconfig.co` prints on
+#        this box. When they differ, the provider shares one address among
+#        customers, and no forward works: ask it for a public one.
+#      - DNS: an A record for stream.thecompany.inc to that address, DNS-only
+#        (grey cloud on Cloudflare: proxied breaks the certificate, the tunnel
+#        and the feeds). Check it: `dig +short stream.thecompany.inc @1.1.1.1`.
+#        When the provider changes the address from time to time, turn on the
+#        router's dynamic DNS and make the record a CNAME to the name it gives;
+#        broadcast looks the name up every five minutes. No AAAA record: the
+#        tunnel and the feeds are IPv4.
+#      - For RTMPS from outside one more record, because the encoder checks the
+#        name in broadcast's certificate: broadcast.calamooselabs.com to the
+#        same public address, and on the studio's router a local record for
+#        that name to 10.2.10.2, so that the studio's own feeds stay at home.
+#        SRT needs neither.
+#      - Plug the box in. https://stream.thecompany.inc/ shows the sign-in page
+#        with a valid certificate. If the record or the forwards came later
+#        than the box, `sudo systemctl restart caddy` skips what is left of the
+#        retry delay, which can reach hours. Caddy logs errors only
+#        (`journalctl -u caddy`), so a certificate that was issued prints
+#        nothing.
 #
 # ── Bring-up: the tunnel, the credential, the first account ─────────────────
 # In this order. Until step 2 is done the tunnel has no peer (the interface
@@ -148,12 +175,13 @@
 # has nothing to show mailroomd. `sudo mailroom-proxy status` on this box
 # says at any time which step is missing. Run the commands of steps 1 to 3
 # from a machine that reaches both boxes (devbox in the studio).
-#   1. This box's tunnel key and address. After the first boot:
-#        ssh hub@<ipv4> sudo mailroom-tunnel-key
+#   1. This box's tunnel key. After the first boot:
+#        ssh hub@<address> sudo mailroom-tunnel-key
 #      prints the public key (one line; what to do with it follows on
 #      stderr). Into settings.nix:
 #        broadcastProxy.publicKeys.proxy = "<that key>";
-#        broadcastProxy.endpoint = "<ipv4>";      # this server's public IPv4
+#      (broadcastProxy.endpoint, where broadcast dials, is the public name
+#      already.)
 #   2. broadcast's key. broadcast makes its own at the first start of a
 #      configuration that has calamoose.mailroom.proxy.enable (deploy it once
 #      if it has not run one yet; hosts/broadcast, "Rebuilding"). Then
@@ -162,18 +190,23 @@
 #        broadcastProxy.publicKeys.broadcast = "<that key>";
 #      Commit and push (broadcast rebuilds from its own checkout), then
 #      deploy BOTH hosts again: each end only talks to the key the other was
-#      built with. Within half a minute, on either box,
+#      built with. From then on broadcast prints the public name to guests
+#      and encoders, so do it when the box is about to go to the office. Once
+#      it is there, within half a minute, on either box,
 #        sudo wg show wg-mailroom
 #      shows the peer with a "latest handshake". No handshake:
 #      `systemctl status wireguard-wg-mailroom` on both ("active (exited)" is
-#      right; modules/mailroom-tunnel says what "failed" means), the Cloud
-#      Firewall's udp 51820, and `sudo mailroom-tunnel-key` once more on
-#      each, which says whether the committed key is the box's.
+#      right; modules/mailroom-tunnel says what "failed" means), the office
+#      router's forward for udp 51820, what broadcast gets for the name
+#      (`getent ahostsv4 stream.thecompany.inc`), and
+#      `sudo mailroom-tunnel-key` once more on each, which says whether the
+#      committed key is the box's.
 #   3. The upstream credential, once. mailroomd takes requests from this box
 #      only with a token that broadcast generated; it is copied here through
 #      a pipe, so that it is never on a screen or in a shell history:
-#        ssh hub@10.2.10.2 sudo mailroom-ctl proxy-token | ssh hub@<ipv4> sudo mailroom-proxy upstream-token
-#      (two YubiKey touches, one per connection). Then on this box
+#        ssh hub@10.2.10.2 sudo mailroom-ctl proxy-token | ssh hub@<address> sudo mailroom-proxy upstream-token
+#      (two YubiKey touches, one per connection). Once the box is at the
+#      office and the tunnel is up,
 #        sudo mailroom-proxy status
 #      shows, under the site: "token file present", "connects ok", "host
 #      allowed", "credential accepted", "as proxy yes". "connects NO" names
@@ -194,7 +227,11 @@
 #      that browser a known one, which is what gets them in while somebody
 #      else is guessing at their name.
 #      Then open https://stream.thecompany.inc/ and sign in.
-#   5. What to check:
+#   5. What to check, at the office or from anywhere:
+#        - A remote feed: on a phone with Wi-Fi OFF, the SRT line for "live"
+#          that `sudo mailroom-ctl connect` prints on broadcast under "From
+#          outside the LAN". The dashboard shows the feed, and
+#          `sudo mailroom-feeds` here lists the phone.
 #        - The sign-in page has a valid certificate, and http:// redirects.
 #          Under any other name, or by its bare address, there is no
 #          page and no redirect: the connection is closed, or the TLS
@@ -252,6 +289,17 @@
 #   sudo mailroom-proxy unlock <address|name>   lifts a lock (--all: every one)
 #   sudo mailroom-proxy log --follow        sign-ins, sessions, locks and
 #                                           what people changed, as it happens
+# and for the remote feeds
+#   sudo mailroom-feeds                     who sends right now: the real
+#                                           address, the port, and the
+#                                           198.18.x.x broadcast shows for it
+#                                           (one that stopped stays listed
+#                                           for some minutes)
+# A restart of this box cuts every remote feed until it is back; encoders that
+# reconnect by themselves come in again. A rebuild that changes the firewall
+# reloads it, and the tunnel is shut for that moment: do it off air.
+# (a remote feed that is locked out after wrong passwords is unlocked on
+# broadcast's dashboard, like one from the LAN).
 # People see and end their own sessions on https://<domain>/_proxy/; admins
 # see everybody's there, with Activity, Requests, Locked out and Accounts.
 #
@@ -276,7 +324,7 @@
 # since are signed out, locks set since are gone, and sessions revoked since
 # are valid again. Then make room first (`df -h /var/lib/mailroom-proxy`,
 # `du -sh /var/lib/mailroom-proxy/log`; the journal and the Nix store are the
-# usual large users of 20 GB) and do NOT restart or reboot; the daemon writes
+# usual large users of the disk) and do NOT restart or reboot; the daemon writes
 # again by itself within seconds. While the disk is full, `revoke` and
 # `unlock` still work, in the running daemon only, and say so: after their
 # usual line they print "not saved: …" and end with exit status 5.
@@ -313,7 +361,7 @@
 # a connection costs Caddy memory for as long as its client keeps it, up to
 # about 110 kB, and nothing else on this box bounds them: without it ONE
 # sender, with no account, took Caddy from 52 MB to 616 MB with 5000 of
-# them, and this box has 1 GB (modules/mailroom-proxy, "One address, 64
+# them (modules/mailroom-proxy, "One address, 64
 # connections": the measurements, how the rule is built, its limits). People
 # do not get near it: the gateway itself gives one address 56 requests at a
 # time.
@@ -324,8 +372,8 @@
 #     awk '{print $4}' | sed 's/:[0-9]*$//' | sort | uniq -c | sort -rn | head
 #                                     who holds connections right now: the
 #                                     count per address
-# What it does not stop: many senders at once (each address has its 64, and
-# a hundred of them fill the box as before), one IPv6 network that is larger
+# What it does not stop: many senders at once (each address has its 64), one
+# IPv6 network that is larger
 # than a /64, and somebody who sends packets under an operator's address to
 # use up that address's 64. Nothing on this box does.
 # A Caddy that was killed (what the kernel does to a process when the memory
@@ -363,16 +411,14 @@
 #   The certificate renews by itself (Caddy).
 #
 # ── Reinstalling ────────────────────────────────────────────────────────────
-# The first install again, from step 4 (same server: the IPv4 and the DNS
-# record stay). It wipes /var/lib with the disk: the accounts, the sessions
-# and logs, the upstream token and the tunnel key are gone, and so are the SSH
-# host keys. The new host keys are why step 5 has BOTH `ssh-keygen -R <ipv4>`
-# and `sudo ssh-keygen -R <ipv4>`: every update so far ran ssh as root, so
-# root's known_hosts holds the old key, and without the second line the next
-# update stops at "REMOTE HOST IDENTIFICATION HAS CHANGED". Afterwards:
-# bring-up step 1 (a NEW public key into settings.nix, both hosts again),
-# step 3 and step 4. A server that is deleted and created anew also gets a
-# new IPv4: the A record and broadcastProxy.endpoint.
+# Step 3 of the first install again, with the box reachable by ssh (its
+# reservation, the forwards and the DNS records stay). It wipes /var/lib with
+# the disk: the accounts, the sessions and logs, the upstream token and the
+# tunnel key are gone, and so are the SSH host keys, which is why BOTH
+# `ssh-keygen -R <address>` and `sudo ssh-keygen -R <address>` are needed
+# (without the second the next update stops at "REMOTE HOST IDENTIFICATION HAS
+# CHANGED"). Afterwards: bring-up step 1 (a NEW public key into settings.nix,
+# both hosts again), step 3 and step 4.
 # `sudo cala-reinstall` is on this box like on every physical host, but the
 # installer it boots evaluates the flake on the box, which needs the GitHub
 # token this box does not have: not the route here.
@@ -394,29 +440,29 @@
 #      and both start it again: before either, do step 3, or have
 #      calamoose.mailroom.proxy.enable = false in hosts/broadcast for that
 #      switch (no tunnel at all then, and mailroomd takes no proxy token).
-#      When nobody who can reach broadcast is at hand (its sshd is on the
-#      LAN): power this server off in the Hetzner Cloud Console. That stops
-#      this box, not a copy of its key and token, so the line above still
-#      follows as soon as somebody can.
+#      Remote feeds stop with it. When nobody who can reach broadcast is at
+#      hand (its sshd is on the LAN): pull this box's plug. That stops the
+#      box, not a copy of its key and token, so the line above still follows as
+#      soon as somebody can.
 #   2. Keep the record, before step 4 wipes the log files and the journal
 #      with the disk. From the running box:
-#        ssh hub@<ipv4> sudo tar -C /var/lib/mailroom-proxy -cz log > proxy-log.tgz
-#        ssh hub@<ipv4> 'sudo journalctl -o json | gzip' > proxy-journal.json.gz
+#        ssh hub@<address> sudo tar -C /var/lib/mailroom-proxy -cz log > proxy-log.tgz
+#        ssh hub@<address> 'sudo journalctl -o json | gzip' > proxy-journal.json.gz
 #      (the whole journal, one JSON object per line: the gateway, sshd, sudo).
-#      Or, when the box is off or not to be logged in to, from Rescue (first
-#      install, step 5; `ssh-keygen -R <ipv4>` first, Rescue has a host key
-#      of its own):
-#        ssh root@<ipv4> mount -o ro /dev/disk/by-partlabel/disk-main-root /mnt
-#        ssh root@<ipv4> tar -C /mnt -cz var/lib/mailroom-proxy/log var/log/journal > proxy-record.tgz
+#      Or, when the box is off or not to be logged in to, from the installer
+#      stick on the box:
+#        ssh root@<address> mount -o ro /dev/disk/by-partlabel/disk-main-root /mnt
+#        ssh root@<address> tar -C /mnt -cz var/lib/mailroom-proxy/log var/log/journal > proxy-record.tgz
 #      (`journalctl -D <unpacked>/var/log/journal/<id>` reads the journal in
 #      it.) Read all of it as what an intruder may have left: the service
 #      user can rewrite the log files but not the journal, root both.
 #   3. Off air: a new upstream token on broadcast, the two lines of
 #      "Rotating" (its copy to this box waits for step 5). The old token is
 #      then worth nothing, wherever a copy of it is.
-#   4. Reinstall this box ("Reinstalling"). If the way in is not known it may
-#      have been the Hetzner account, whose console is a shell as hub: a new
-#      password and second factor there first.
+#   4. Reinstall this box ("Reinstalling"), from the installer stick and not
+#      over ssh into the running system. New passwords for the ingests too
+#      (modules/mailroom, "Secrets made on the box"): SRT feeds brought theirs
+#      through this box.
 #   5. Bring-up steps 1, 3 and 4 again. Step 1 puts this box's NEW tunnel
 #      key into settings.nix and deploys both hosts: that starts broadcast's
 #      tunnel again, and broadcast then talks to the new key only. Step 4
@@ -435,75 +481,48 @@
 # backend to bring one) and sudo asks for none.
 {
   lib,
-  cala-m-os,
   modulesPath,
-  initialInstallMode,
   ...
 }: let
   import_users = ["webmaster"];
   machine_type = "Workstation";
-  machine_uuid = "HETZNER-CPX";
+  machine_uuid = "ZIMA-PROXY";
 in {
-  calamoose.version = "1.0.0";
+  # 2.0.0: from a Hetzner Cloud server to the Zima Board at the office, and
+  # remote video feeds beside the dashboard.
+  calamoose.version = "2.0.0";
 
   # No YubiKey attached, and nothing from a vault is wanted on a box that
   # faces the Internet: secrets stay off (header, "Trust").
   calamoose.enableSecrets = false;
 
-  imports =
-    [
-      (modulesPath + "/profiles/minimal.nix")
+  imports = [
+    (modulesPath + "/profiles/minimal.nix")
 
-      (import ../_core/default.nix {
-        users_list = import_users;
-        machine_type = machine_type;
-        machine_uuid = machine_uuid;
-        # mailroom-proxy  = the sign-in gateway, Caddy in front of it, and the
-        #                   site's settings for both (the public name and the
-        #                   upstream are settings.nix: broadcastProxy, ip.tunnel).
-        # mailroom-tunnel = the WireGuard link to broadcast; mailroom-proxy
-        #                   makes this box its "proxy" end.
-        # Nothing of either is set in this file: everything that differs
-        # between the two ends is in settings.nix.
-        extra_user_modules = {webmaster = ["mailroom-proxy" "mailroom-tunnel"];};
-      })
-    ]
-    # The HETZNER-CPX machine's hetzner-cloud module (and its options) exists
-    # only in the full config, not the minimal INITIAL_INSTALL_MODE pass, so
-    # its settings ride this conditional import: an unguarded definition
-    # fails that pass with "option does not exist". (The two modules above
-    # are not part of that pass either. This host is not installed through
-    # it, see "First install"; the pass still has to evaluate, because the
-    # installer lists every host of the flake.)
-    ++ lib.optional (!initialInstallMode) {
-      # ---- Hetzner Cloud networking (machines/modules/hetzner-cloud) ----------
-      # IPv4 over Hetzner's DHCP until ipv4Address is set; IPv6 only once
-      # ipv6Address is (Hetzner configures IPv6 statically, nothing to fall
-      # back on). Header step 7 has the order around the AAAA record. The
-      # IPv4 is also settings.nix broadcastProxy.endpoint, what broadcast
-      # dials.
-      calamoose.hetznerCloud = {
-        ipv4Address = null; # for example "203.0.113.10"
-        ipv6Address = null; # for example "2a01:4f8:c012:3456::1/64"
-      };
-    };
+    (import ../_core/default.nix {
+      users_list = import_users;
+      machine_type = machine_type;
+      machine_uuid = machine_uuid;
+      # mailroom-proxy  = the sign-in gateway, Caddy in front of it, and the
+      #                   site's settings for both (the public name and the
+      #                   upstream are settings.nix: broadcastProxy, ip.tunnel).
+      # mailroom-tunnel = the WireGuard link to broadcast, and the remote
+      #                   feeds that are passed on through it; mailroom-proxy
+      #                   makes this box its "proxy" end.
+      # Nothing of either is set in this file: everything that differs
+      # between the two ends is in settings.nix.
+      extra_user_modules = {webmaster = ["mailroom-proxy" "mailroom-tunnel"];};
+    })
+  ];
 
   networking.hostName = "broadcast-proxy";
 
   # ---- Headless ------------------------------------------------------------
   # greetd pulls in the whole graphical-desktop stack (pipewire, mesa, fonts,
-  # graphical.target). Turn it off and let Hetzner's web console land in a
-  # plain autologin TTY. That console is the break-glass path when networking
-  # is broken, and it sits behind the Hetzner account, which could rescue-boot
-  # and mount this disk anyway (header, "Trust": that account is root here).
-  # (The visible boot menu and no Plymouth come from the hetzner-cloud machine
-  # module.)
+  # graphical.target). Without it the console is a login prompt, and hub has no
+  # password, so nobody gets in with a keyboard: this box stands in an office.
+  # The way in when the network is broken is the installer stick.
   services.greetd.enable = lib.mkForce false;
-  services.getty.autologinUser = cala-m-os.globals.defaultUser;
-
-  # 1 GB of RAM: keep /tmp on disk, not in RAM.
-  boot.tmp.useTmpfs = lib.mkForce false;
-  boot.tmp.cleanOnBoot = true;
 
   # Internet-facing: keys only, and no PAM keyboard-interactive path either.
   services.openssh.settings.KbdInteractiveAuthentication = false;
