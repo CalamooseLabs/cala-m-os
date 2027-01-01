@@ -4,14 +4,14 @@
 #  AMD Ryzen Threadripper 7960X  #
 #    64GB ECC DDR5 6000 CL32     #
 #   RTX 5090 Founders Edition    #
-#      2x AMD PRO W7600          #
+#   RX 9060 XT + PRO W7600       #
 #                                #
 ##################################
 # The same board as TRX50-SAGE (broadcast), once broadcast's boot SSD and RTX PRO 4000
 # have moved out. A profile of its own, so broadcast's keeps working until then.
 #
 # This CPU has no graphics and the board has no video port: the 5090 is the host's
-# screen (the JetKVM goes on its HDMI). The W7600s belong to the guests
+# screen (the JetKVM goes on its HDMI). The other two belong to the guests
 # (hosts/tci-ai/stations.nix) and never show the host.
 {pkgs, ...}: {
   imports = [

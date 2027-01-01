@@ -4,12 +4,12 @@ name: {lib, ...}: let
 in {
   imports = [(../../machines/modules + "/${station.card}-gpu/configuration.nix")];
 
-  # Early KMS, as in lanstation's W7600 guest: the display is up before switch-root.
-  boot.initrd.kernelModules = lib.optional (station.card == "amd") "amdgpu";
-
   # The power button that ./vms.nix presses to stop the station: logind shuts it down.
   # Named here so that a stop never depends on them having loaded by themselves.
-  boot.kernelModules = ["button" "evdev"];
+  #
+  # amdgpu so that the card is there before the login session starts. Not in the initrd:
+  # the RX 9060 failed broadcast's boot there, on this kernel (machines/modules/amd-gpu).
+  boot.kernelModules = ["button" "evdev"] ++ lib.optional (station.card == "amd") "amdgpu";
 
   microvm.devices =
     map (path: {
