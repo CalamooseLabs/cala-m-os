@@ -507,9 +507,10 @@
 #      five; an OBS 32.2.2 did not do it). The scene collection is saved
 #      before that point and mailroom's launcher treats a requested stop as
 #      clean either way, so nothing follows from it.
-#   f. The two cards: the AMD card drives the console (the KVM), mailroom's
-#      X server must take the NVIDIA one. The display level's D01 (step 5)
-#      settles it; `sudo cat /run/mailroom-obs-state/renderer.json` shows
+#   f. The two graphics: the board's own output (or an AMD card) drives the
+#      console (the KVM), mailroom's X server must take the NVIDIA card. The
+#      display level's D01 (step 5) settles it;
+#      `sudo cat /run/mailroom-obs-state/renderer.json` shows
 #      "mode": "nvidia-xorg" and an adapter naming the RTX PRO 4000.
 #   g. A feed gets in. `sudo mailroom-ctl connect`, its SRT line for "live"
 #      into the phone's encoder: `sudo mailroom-ctl status` then reads
@@ -624,7 +625,7 @@
 }: let
   import_users = ["streamer"];
   machine_type = "Workstation";
-  machine_uuid = "TRX50-SAGE";
+  machine_uuid = "B760-BROADCAST";
 in {
   # Online (Proton Pass) secrets: fetched by a boot-time unit and at every
   # switch, and (cache.enable below) restored from a sealed last-known-good
@@ -833,9 +834,8 @@ in {
       # program, and the guide's host has none. Off, the driver's 32-bit half
       # leaves the closure, one thing less to line up at a driver change.
       hardware.graphics.enable32Bit = lib.mkForce false;
-      # (machines/modules/amd-gpu stays as it is: the AMD card is the
-      # console's, and its /dev/dri/amd-* symlinks are inert without a
-      # compositor to pin.)
+      # (The console needs nothing from here: the board's own video output, or
+      # an AMD card in its place, loads its kernel driver by itself.)
 
       # ---- /recordings: the scratch array, for mailroom's ISO takes ---------
       # The RAID0 array (disko mounts it at /recordings, nofail) holds the ISO
