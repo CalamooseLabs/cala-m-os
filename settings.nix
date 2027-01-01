@@ -33,9 +33,10 @@
       security = "10.10.10.20"; # UniFi Protect camera-wall VM (static via vm-manager, MAC 02:00:00:00:00:20 — keep it out of the DHCP pool)
       monitor = "10.10.10.21"; # Status dashboard VM on homelab (static via vm-manager, MAC 02:00:00:00:00:21 — keep it out of the DHCP pool)
       torrent = "10.10.10.35";
-      htpc = "10.10.10.40"; # Home theater PC, a guest of tci-ai (static via vm-manager; keep it out of the DHCP pool)
-      lanstation-1 = "10.10.10.41";
-      lanstation-2 = "10.10.10.42"; # Second station, a guest of tci-ai (same)
+      htpc = "10.10.10.40";
+      lanstation = "10.10.10.41"; # The lanstation host, not one of the stations below
+      lanstation-1 = "10.10.10.42"; # Gaming station, a guest of tci-ai (static via vm-manager; keep it out of the DHCP pool)
+      lanstation-2 = "10.10.10.43"; # Gaming station, a guest of tci-ai (same)
     };
 
     # Studio subnet — live broadcast / OBS + device control (streamdeck, teleprompters)

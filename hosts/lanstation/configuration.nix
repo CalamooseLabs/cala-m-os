@@ -33,7 +33,7 @@ in {
     interfaces.eno2 = {
       ipv4.addresses = [
         {
-          address = cala-m-os.ip.lab.lanstation-1;
+          address = cala-m-os.ip.lab.lanstation;
           prefixLength = 26;
         }
       ];

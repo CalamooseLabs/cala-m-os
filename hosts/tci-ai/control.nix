@@ -3,11 +3,11 @@
 #
 #   http://10.10.10.17:8081/start            every station of ./stations.nix
 #   http://10.10.10.17:8081/stop             shuts them down, the memory is the AI's again
-#   http://10.10.10.17:8081/status           "htpc: inactive", "lanstation-2: active", ...
-#   http://10.10.10.17:8081/htpc/start       one station: /start, /stop, /status
+#   http://10.10.10.17:8081/status           "lanstation-1: active", "lanstation-2: inactive"
+#   http://10.10.10.17:8081/lanstation-1/start   one station: /start, /stop, /status
 #
 # A start answers once the station is on its way up. "success":false means it isn't: why is
-# in `journalctl -u microvm-pci-devices@htpc` on the server. A stop answers at once, the
+# in `journalctl -u microvm-pci-devices@lanstation-1` on the server. A stop answers at once, the
 # station shuts down by itself after it.
 #
 # The split screen box, over its serial cable (a USB adapter in one of the board's ports):
