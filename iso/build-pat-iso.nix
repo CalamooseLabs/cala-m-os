@@ -17,10 +17,11 @@
   gnused,
   gnugrep,
   proton-pass-cli,
+  callPackage,
 }:
 writeShellApplication {
   name = "build-pat-iso";
-  runtimeInputs = [xorriso coreutils findutils diffutils git gnused gnugrep proton-pass-cli];
+  runtimeInputs = [xorriso coreutils findutils diffutils git gnused gnugrep proton-pass-cli (callPackage ../modules/nix-github-token/access-tokens.nix {})];
   text = ''
     die() {
       echo "build-pat-iso: $*" >&2
@@ -34,23 +35,13 @@ writeShellApplication {
                        vault: anyone with the ISO can use the PAT.
       --shared-vault   read the shared Cala-M-OS vault instead (the PAT then exposes
                        whatever it is granted there; avoid for third-party uploads)
-      --item/--field   token item + field (default: nix-github-token / secret)
+      --item/--field   token item + field (default: nix-github-token / secret);
+                       nix-calamooselabs-token is read beside it, same vault + field
       --pat-file FILE  read the Proton Pass PAT from FILE instead of prompting
       --out FILE       output ISO (default: ~/cala-m-os-installer-pat.iso)
       --force          overwrite an existing output file
       --no-check       skip the pre-flight Proton Pass login + token-item read
     EOF
-    }
-
-    # Mirrors canonical() in iso/calapat.nix: the installer only accepts this.
-    canonical() {
-      local rest
-      case "$1" in
-        github_pat_* | ghp_*) rest="github.com=$1" ;;
-        access-tokens*) rest=$(printf '%s' "$1" | sed -E 's/^access-tokens[[:space:]]*=[[:space:]]*//') ;;
-        *) return 1 ;;
-      esac
-      printf '%s' "$rest" | grep -Eq '^[^[:space:]=]+=[^[:space:]]+([[:space:]]+[^[:space:]=]+=[^[:space:]]+)*$'
     }
 
     PAT_FILE=""
@@ -126,15 +117,22 @@ writeShellApplication {
         { printf '%s\n' "$err" | grep -v '^[[:space:]]*$' || true; } | tail -n2 | sed -E "s/pst_[^[:space:]']{8,}/pst_<redacted>/g" >&2
         die "Proton Pass rejected the PAT (re-copy it, or --no-check to skip)."
       fi
-      value=$(pass-cli item view --vault-name "$V" --item-title "$I" --field "$F" 2>/dev/null || true)
+      # The two items the installer reads (iso/tools.nix, ownerItems). One is
+      # enough for it, so a missing one is only pointed out.
+      good=0
+      for item in "$I" nix-calamooselabs-token; do
+        if (umask 077 && pass-cli item view --vault-name "$V" --item-title "$item" --field "$F" >"$WORK/item" 2>/dev/null) &&
+          cala-access-tokens "$WORK/item" >/dev/null 2>&1; then
+          good=$((good + 1))
+          echo "PAT OK: it can read a GitHub token from item '$item'."
+        else
+          echo "warning: no GitHub token from '$item' / '$F' in vault '$V'; private repositories that need it won't install." >&2
+        fi
+        rm -f "$WORK/item"
+        [ "$item" != nix-calamooselabs-token ] || break
+      done
       pass-cli logout --force >/dev/null 2>&1 || true
-      value=$(printf '%s\n' "$value" | tr -d '\r' | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q}')
-      if [ -z "$value" ]; then
-        die "the PAT logged in but can't read '$I' / '$F' in vault '$V' (is the PAT granted that whole vault?)."
-      fi
-      canonical "$value" || die "item '$I' doesn't hold an 'access-tokens = host=token' line or a GitHub token."
-      unset value
-      echo "PAT OK: it can read the GitHub token item."
+      [ "$good" -gt 0 ] || die "the PAT logged in but can't read a GitHub token in vault '$V' (is the PAT granted that whole vault? does the item hold an 'access-tokens = host=token' line or a token?)."
     fi
 
     echo "Building the installer ISO..."

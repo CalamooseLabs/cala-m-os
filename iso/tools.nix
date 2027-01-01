@@ -4,7 +4,8 @@
 # the installer" menu entry pulls from the flake: an old ISO or stick then runs
 # today's TUI and backend without being reflashed.
 #
-#   cala-installer      antlers' gum TUI (scripts/cala-installer.sh)
+#   cala-installer      antlers' gum TUI (scripts/cala-installer.sh), behind a
+#                       wrapper that fetches the GitHub tokens first
 #   install-cala-m-os   the token-aware SHIM: fetches the GitHub token from the
 #                       media's Proton PAT (cala-nix-token), exports it for the
 #                       install's nixos-enter, then execs antlers' backend
@@ -26,18 +27,31 @@
   tokenFile = "/dev/shm/cala-install/nix-access-tokens.conf";
   pcscdDir = "/dev/shm/cala-install/pcscd";
 
+  # Private repositories whose owner has a GitHub token item of its own, beside
+  # nix-github-token: owner (as flake.nix writes it) = item title, in the same
+  # vault and field. broadcast reads the same item for its own rebuilds
+  # (programs.nix-github-token.ownerItems).
+  ownerItems = {
+    CalamooseLabs = "nix-calamooselabs-token"; # mailroom
+  };
+
+  cala-access-tokens = pkgs.callPackage ../modules/nix-github-token/access-tokens.nix {};
+
   antlersScripts = pkgs.callPackages (inputs.antlers + "/flakes/scripts/package.nix") {};
   backend = antlersScripts.install-cala-m-os;
 
   cala-nix-token = pkgs.writeShellApplication {
     name = "cala-nix-token";
-    runtimeInputs = [pkgs.proton-pass-cli pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.util-linux pkgs.systemd];
+    runtimeInputs = [pkgs.proton-pass-cli pkgs.coreutils pkgs.gnused pkgs.gnugrep pkgs.util-linux pkgs.systemd cala-access-tokens];
     text = ''
       # Usage: cala-nix-token [--wait] [--force]
       #   --wait   retry with backoff until it succeeds (boot service; the network
       #            may come up late, e.g. after nmtui); gives up on errors that
       #            retrying can't fix (bad PAT, missing grant, bad item)
       #   --force  refetch even if the token file already exists
+      # Reads nix-github-token and every item of ownerItems (above), and merges
+      # what it gets into one line (cala-access-tokens). One readable item is
+      # enough; the others are named in the log, and the next run tries again.
       # Exits 0 when there is no PAT on the media (nothing to do).
       TOKEN_FILE=${lib.escapeShellArg tokenFile}
       # The image exports CALA_INSTALLER_MEDIA_DIR (iso/calapat.nix), so one build
@@ -49,6 +63,8 @@
       VAULT="''${CALA_NIX_TOKEN_VAULT:-Cala-M-OS}"
       ITEM="''${CALA_NIX_TOKEN_ITEM:-nix-github-token}"
       FIELD="''${CALA_NIX_TOKEN_FIELD:-secret}"
+      # owner=item title, one per owner with a token of its own.
+      OWNER_ITEMS=(${lib.escapeShellArgs (lib.mapAttrsToList (owner: item: "${owner}=${item}") ownerItems)})
       # A private, per-attempt session: cala-installer's own store (seeded onto
       # online targets) is left exactly as it was, and a stale session can't
       # block the next login ("Already authenticated").
@@ -80,25 +96,16 @@
       fi
 
       have_token() { [ -s "$TOKEN_FILE" ] && grep -q '^access-tokens' "$TOKEN_FILE"; }
-      if [ "$FORCE" -eq 0 ] && have_token; then exit 0; fi
+      # Only a file this script marked as holding every item is final. One from
+      # an older image's cala-nix-token (one item, no mark) or with an item
+      # missing is fetched again, so "Update the installer" on an old stick
+      # gets the tokens that image never asked for.
+      COMPLETE='# cala-nix-token: every item read'
+      have_all() { have_token && grep -qxF "$COMPLETE" "$TOKEN_FILE"; }
+      if [ "$FORCE" -eq 0 ] && have_all; then exit 0; fi
 
       # Last two non-blank lines of pass-cli's stderr, PAT redacted.
       show() { printf '%s\n' "$1" | grep -v '^[[:space:]]*$' | tail -n2 | sed -E "s/pst_[^[:space:]']{8,}/pst_<redacted>/g" >&2 || true; }
-
-      # Canonical `access-tokens = host=token …` from the item value. A malformed
-      # line (e.g. no spaces round the `=`) makes EVERY nix command fail, echoing
-      # the whole line — token included — in the error, so never write one.
-      canonical() {
-        local rest
-        case "$1" in
-          # The item should hold the whole directive, but accept a bare token.
-          github_pat_* | ghp_*) rest="github.com=$1" ;;
-          access-tokens*) rest=$(printf '%s' "$1" | sed -E 's/^access-tokens[[:space:]]*=[[:space:]]*//') ;;
-          *) return 1 ;;
-        esac
-        printf '%s' "$rest" | grep -Eq '^[^[:space:]=]+=[^[:space:]]+([[:space:]]+[^[:space:]=]+=[^[:space:]]+)*$' || return 1
-        printf 'access-tokens = %s\n' "$rest"
-      }
 
       write_token() {
         install -d -m 0700 "$(dirname "$TOKEN_FILE")" || return 1
@@ -112,8 +119,7 @@
       # A ready-made token on the media (cala-reinstall carries the host's own):
       # no Proton round trip needed.
       if [ -r "$MEDIA_DIR/nix-access-tokens.conf" ]; then
-        value=$(sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q}' "$MEDIA_DIR/nix-access-tokens.conf")
-        if line=$(canonical "$value") && write_token "$line"; then
+        if line=$(cala-access-tokens "$MEDIA_DIR/nix-access-tokens.conf") && write_token "$line"; then
           log "GitHub access token for Nix taken from $MEDIA_DIR/nix-access-tokens.conf."
           exit 0
         fi
@@ -163,9 +169,10 @@
       # this wants a throwaway session of its own (above), pass-cli's own words
       # for a rejected PAT, and exactly one field.
       attempt() {
-        local value line err
-        rm -rf "$PROTON_PASS_SESSION_DIR"
-        install -d -m 0700 /run/cala-nix-token "$PROTON_PASS_SESSION_DIR" || return 1
+        local items=/run/cala-nix-token/items spec owner item line err rc=0
+        local -a files=() unread=()
+        rm -rf "$PROTON_PASS_SESSION_DIR" "$items"
+        install -d -m 0700 /run/cala-nix-token "$PROTON_PASS_SESSION_DIR" "$items" || return 1
         # The env var (not --pat) keeps the PAT out of argv.
         if ! err=$(PROTON_PASS_PERSONAL_ACCESS_TOKEN="$PAT" pass-cli login </dev/null 2>&1 >/dev/null); then
           log "Proton Pass login with the media PAT failed:"
@@ -175,21 +182,29 @@
           esac
           return 1
         fi
-        if ! value=$(pass-cli item view --vault-name "$VAULT" --item-title "$ITEM" --field "$FIELD" 2>/run/cala-nix-token/view.err); then
-          log "logged in, but could not read field '$FIELD' of item '$ITEM' in vault '$VAULT' (is the PAT granted that whole vault?):"
-          show "$(cat /run/cala-nix-token/view.err)"
-          pass-cli logout --force >/dev/null 2>&1 || true
-          return 2
-        fi
+        # "" = the item for all of github.com.
+        for spec in "=$ITEM" "''${OWNER_ITEMS[@]}"; do
+          owner=''${spec%%=*}
+          item=''${spec#*=}
+          # An override may name an owner's item as the main one.
+          if [ -n "$owner" ] && [ "$item" = "$ITEM" ]; then continue; fi
+          if (umask 077 && pass-cli item view --vault-name "$VAULT" --item-title "$item" --field "$FIELD" >"$items/''${owner:-github.com}" 2>/run/cala-nix-token/view.err); then
+            files+=("''${owner:+$owner=}$items/''${owner:-github.com}")
+          else
+            unread+=("'$item'")
+            log "logged in, but could not read field '$FIELD' of item '$item' in vault '$VAULT' (is the PAT granted that whole vault?):"
+            show "$(cat /run/cala-nix-token/view.err)"
+          fi
+        done
         pass-cli logout --force >/dev/null 2>&1 || true
-        # First non-blank line, trimmed.
-        value=$(printf '%s\n' "$value" | tr -d '\r' | sed -n '/[^[:space:]]/{s/^[[:space:]]*//;s/[[:space:]]*$//;p;q}')
-        if ! line=$(canonical "$value"); then
-          log "item '$ITEM' doesn't hold an 'access-tokens = host=token' line or a GitHub token; not using it."
-          return 2
-        fi
+        if [ "''${#files[@]}" -eq 0 ]; then return 2; fi
+        line=$(cala-access-tokens "''${files[@]}") || rc=$?
+        rm -rf "$items"
+        if [ -z "$line" ]; then return 2; fi
+        if [ "$rc" -eq 0 ] && [ "''${#unread[@]}" -eq 0 ]; then line="$COMPLETE"$'\n'"$line"; fi
         write_token "$line" || return 1
-        log "GitHub access token for Nix fetched from Proton Pass ('$VAULT' / '$ITEM')."
+        # The names it covers, never the tokens.
+        log "GitHub tokens for Nix fetched from Proton Pass vault '$VAULT', for: $(printf '%s\n' "$line" | grep '^access-tokens' | sed -E 's/^access-tokens = //; s/=[^[:space:]]+//g')."
       }
 
       # One attempt at a time: the boot service and the install-cala-m-os shim
@@ -198,10 +213,14 @@
         local rc=0
         exec 9>/run/cala-nix-token.lock
         flock 9
-        if [ "$FORCE" -eq 0 ] && have_token; then
+        if [ "$FORCE" -eq 0 ] && have_all; then
           rc=0
         else
           attempt || rc=$?
+          if [ "$rc" -ne 0 ] && have_token; then
+            log "keeping the token fetched earlier."
+            rc=0
+          fi
         fi
         exec 9>&-
         return "$rc"
@@ -225,6 +244,23 @@
         sleep "$delay"
         delay=$((delay * 2 > 60 ? 60 : delay * 2))
       done
+    '';
+  };
+
+  # antlers' TUI, with the tokens fetched before it starts. It evaluates the host
+  # (secrets backend, unattended wipe) BEFORE it calls the install-cala-m-os
+  # shim below, and reads a failed evaluation as "no secrets". After "Update the
+  # installer" on an older image, /dev/shm still holds what that image fetched,
+  # so this is the first chance to complete it. The TUI re-launches itself
+  # through sudo when it isn't root; nothing to do before that (the boot service
+  # has run, or will).
+  cala-installer = pkgs.writeShellApplication {
+    name = "cala-installer";
+    text = ''
+      if [ "$(${pkgs.coreutils}/bin/id -u)" -eq 0 ]; then
+        ${pkgs.coreutils}/bin/timeout 90 ${cala-nix-token}/bin/cala-nix-token || true
+      fi
+      exec ${antlersScripts.cala-installer}/bin/cala-installer "$@"
     '';
   };
 
@@ -260,13 +296,12 @@
     '';
   };
 in {
-  inherit tokenFile antlersScripts backend cala-nix-token install-cala-m-os;
-  cala-installer = antlersScripts.cala-installer;
+  inherit tokenFile antlersScripts backend cala-nix-token cala-installer install-cala-m-os;
 
   # What `cala-installer` → "Update the installer" builds and re-launches from.
   bundle = pkgs.symlinkJoin {
     name = "cala-installer-tools";
-    paths = [antlersScripts.cala-installer install-cala-m-os cala-nix-token];
+    paths = [cala-installer install-cala-m-os cala-nix-token];
     meta.description = "Cala-M-OS live-installer tools: cala-installer, the token-aware install-cala-m-os, cala-nix-token";
   };
 }

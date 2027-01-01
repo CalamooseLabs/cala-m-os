@@ -30,23 +30,24 @@ The ISO is also the flake's `packages.default`. `flash-iso` is documented in [[F
 
 ## Proton PAT on the media → private flake inputs (`iso/calapat.nix`)
 
-Hosts with a **private** `github:` input (tci-cloud's `cobblemon-initiative`, battlestation/devbox's `bookkeeper`, broadcast's `mailroom`) can't be evaluated without a GitHub `access-tokens` line (`broadcast-proxy` takes `mailroom` too, but it is never installed through this installer: [Hetzner Cloud](#hetzner-cloud-tci-cloud-cala-web-broadcast-proxy) below), and that line lives in Proton Pass (vault `Cala-M-OS`, item `nix-github-token`, field `secret`, the same item [[Secrets & Security|Secrets-and-Security]] uses). When the install media carries a Proton Pass PAT, the live installer logs in with it and fetches the line:
+Hosts with a **private** `github:` input (tci-cloud's `cobblemon-initiative`, battlestation/devbox's `bookkeeper`, broadcast's `mailroom`) can't be evaluated without a GitHub `access-tokens` line (`broadcast-proxy` takes `mailroom` too, but it is never installed through this installer: [Hetzner Cloud](#hetzner-cloud-tci-cloud-cala-web-broadcast-proxy) below), and that line lives in Proton Pass: vault `Cala-M-OS`, field `secret`, in two items. `nix-calamooselabs-token` is for the private repositories of `CalamooseLabs` (`mailroom`), `nix-github-token` for everything else on github.com. Each may hold the whole `access-tokens = …` line or just the token. When the install media carries a Proton Pass PAT, the live installer logs in with it, fetches both and merges them (one of them is enough to go on; `journalctl -u cala-nix-token` names one it couldn't read):
 
 | PAT source | Written by | Use |
 |---|---|---|
 | `/iso/calapat/pat` inside the ISO | `build-pat-iso` | an ISO **file**, for cloud custom-ISO slots (a virtual CD-ROM has no partition table, so a CALAPAT partition is invisible) |
 | `CALAPAT`-labelled partition | `flash-iso --with-pat` | a USB stick |
 
-- `cala-nix-token` runs at boot (`cala-nix-token.service`, retrying while the network is down and giving up on errors a retry can't fix) and again, synchronously, from an `install-cala-m-os` shim before the install starts. It logs in with its own throwaway session, logs out, and writes `/dev/shm/cala-install/nix-access-tokens.conf` (root, 0600) in canonical `access-tokens = host=token` form.
+- `cala-nix-token` runs at boot (`cala-nix-token.service`, retrying while the network is down and giving up on errors a retry can't fix) and again, synchronously, from an `install-cala-m-os` shim before the install starts. It logs in with its own throwaway session, logs out, and writes `/dev/shm/cala-install/nix-access-tokens.conf` (root, 0600) in canonical `access-tokens = host=token` form, the CalamooseLabs token as `github.com/CalamooseLabs=…`, which Nix prefers for that owner's repositories.
 - The live `nix.conf` `!include`s that file. The shim also exports it as `NIX_USER_CONF_FILES`, because Step Four's `nixos-enter` reads the **target's** `nix.conf` and mounts a fresh `/run`. It does rbind `/dev`, though, so `/dev/shm` survives into the chroot, and the environment is inherited.
 - The same shim exposes the live `pcscd` to those chroots. It bind-mounts `/run/pcscd` to `/dev/shm/cala-install/pcscd` and exports `PCSCLITE_CSOCK_NAME`. Without this, Step Five's `nixos-enter -- chpasswd` (which runs the full system's activation) has no pcscd socket, and every agenix secret fails with `age: pcscd is not reachable (/run/pcscd/pcscd.comm is missing) …` (targets built before the agenix `ageBin` wrapper printed `Could not open YubiKey with serial …` instead). The secrets then only decrypt after the first boot, through `agenix-rerun.service`.
+- `cala-installer` runs `cala-nix-token` once more when it starts as root, because it evaluates the host before it calls the shim. After *"Update the installer"* on an older stick that is what fetches an item the stick's own version didn't know about; no reflash needed.
 - `PROTON_PASS_PAT_FILE=/iso/calapat/pat` is set system-wide, so cala-installer's own Proton step for online hosts picks up the same PAT.
 - With no PAT on the media nothing changes: the service exits and Nix ignores the missing include.
 - The token is never written to the target or the store; it lives in RAM for the length of the install.
 
 ### Building one: `build-pat-iso`
 
-Anyone holding the ISO can use the PAT, and Proton PAT grants are per vault. So the ISO should carry a PAT that can only read the token: put a copy of `nix-github-token` in its own vault, create a plain (non-agent) PAT with a short expiry, and grant it **viewer on that vault only**. The vault has to be granted as a whole; `--vault-name` lookups don't see item-only grants.
+Anyone holding the ISO can use the PAT, and Proton PAT grants are per vault. So the ISO should carry a PAT that can only read the tokens: put a copy of `nix-github-token` and `nix-calamooselabs-token` in its own vault, create a plain (non-agent) PAT with a short expiry, and grant it **viewer on that vault only**. The vault has to be granted as a whole; `--vault-name` lookups don't see item-only grants.
 
 That advice is for media that install hosts **without** online secrets. For an online-secrets host (`broadcast`, `ai`, `tci-cloud`) the PAT on the media does not stay on the media: see [The media PAT becomes the host's PAT](#the-media-pat-becomes-the-hosts-pat) before building.
 
@@ -54,7 +55,7 @@ That advice is for media that install hosts **without** online secrets. For an o
 nix develop -c build-pat-iso --vault Cala-M-OS-Install       # prompts for the PAT; writes ~/cala-m-os-installer-pat.iso (0600)
 nix develop -c build-pat-iso --vault Cala-M-OS-Install --pat-file ~/pat --out /path/on/share/installer.iso
 #   --shared-vault          read the shared Cala-M-OS vault instead (exposes whatever the PAT is granted there)
-#   --item/--field          a differently named token item (default nix-github-token / secret)
+#   --item/--field          a differently named token item (default nix-github-token / secret); nix-calamooselabs-token is read beside it
 #   --no-check              skip the pre-flight check (offline build)
 ```
 
