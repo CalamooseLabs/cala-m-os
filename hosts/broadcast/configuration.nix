@@ -635,9 +635,10 @@ in {
   #                                      twitch-refresh-* (multichat)
   #   modules/chatcards/secrets       -> cardsight-api-key, pricecharting-token
   #                                      (chat-cards)
-  #   modules/nix-github-token        -> nix-github-token (the access-tokens
-  #                                      line in root's nix.conf, for the
-  #                                      private mailroom input)
+  #   modules/nix-github-token        -> nix-github-token and
+  #                                      nix-github-token-CalamooseLabs (the
+  #                                      access-tokens line in root's nix.conf,
+  #                                      for the private mailroom input)
   #   this file (below)               -> stream-key-* (mailroomd: the keys of
   #                                      the three destinations)
   # mailroom's ingest passwords, its dashboard token and the proxy token are
@@ -739,31 +740,29 @@ in {
 
       # ---- The private mailroom input ---------------------------------------
       # CalamooseLabs/mailroom is a PRIVATE repository, so nix needs a GitHub
-      # token to evaluate this host at all. The secrets facade fetches Proton
-      # item nix-github-token (vault Cala-M-OS, field secret — the module's
-      # defaults, the item tci-cloud reads) to /run/proton-secrets/
-      # nix-github-token and nix.conf !includes it. The file is root's, 0400:
-      # ROOT's nix on this box fetches the input, which is why rebuilds here
-      # are `sudo nixos-rebuild` (header, "Rebuilding").
-      # The item's line was written for the private repositories of another
-      # GitHub organisation (The-Company-Inc-Nerds: bookkeeper,
-      # cobblemon-initiative). It now also has to open CalamooseLabs/mailroom,
-      # and so does devbox's own copy of the line, the agenix file
-      # modules/nix-github-token/secrets/nix-github-token.age, which is what
-      # the first deploy is built with. Whether they can is the owner's to
-      # check (checklist a and d). A fine-grained GitHub token belongs to ONE
-      # owner and cannot be given a repository of a second one: if that is
-      # what the line holds, it needs either a classic token (scope repo) of
-      # an account that is in both organisations, or one fine-grained token
-      # per owner, which nix picks by the owner in the entry's name (write
-      # the owners as flake.nix does):
+      # token to evaluate this host at all. Two Proton items hold one (vault
+      # Cala-M-OS, field secret): nix-calamooselabs-token for CalamooseLabs,
+      # the owner of mailroom, and nix-github-token, the item tci-cloud reads,
+      # for The-Company-Inc-Nerds (bookkeeper, cobblemon-initiative) and the
+      # rest of github.com. The secrets facade fetches both,
+      # nix-access-tokens.service merges them, and nix.conf !includes the
+      # result. The files are root's: ROOT's nix on this box fetches the
+      # input, which is why rebuilds here are `sudo nixos-rebuild` (header,
+      # "Rebuilding"). modules/nix-github-token has the rest. The installer's
+      # cala-nix-token reads the same two items (iso/tools.nix).
+      # devbox, which builds the first deploy, has its own copy of the line:
+      # the agenix file modules/nix-github-token/secrets/nix-github-token.age.
+      # It has to open CalamooseLabs/mailroom too (checklist a). With one
+      # fine-grained token per owner that is a line with both, the owners
+      # written as in flake.nix:
       #   access-tokens = github.com/The-Company-Inc-Nerds=github_pat_… github.com/CalamooseLabs=github_pat_…
-      # The installer's cala-nix-token takes a line with several entries too.
-      # modules/nix-github-token has the rest about the line.
       # A box that is ever reinstalled goes through `sudo cala-reinstall`,
       # which carries this box's own token line and its Proton PAT into the
       # installer, and installs the DEFAULT branch — merge first.
-      programs.nix-github-token.enable = true;
+      programs.nix-github-token = {
+        enable = true;
+        ownerItems.CalamooseLabs = "nix-calamooselabs-token";
+      };
 
       # ---- Stream keys ------------------------------------------------------
       # Stream keys for The Company, Inc. — one Proton Pass item ("Stream
