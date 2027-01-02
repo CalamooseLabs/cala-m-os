@@ -12,6 +12,9 @@
 #                             and their layout editor, the destinations, the
 #                             OBS desktop in the browser, the GPU card. Log in
 #                             with any user name and the token as the password.
+#                             With calamoose.mailroom.defaultPorts.enable also
+#                             http://<host>/ and https://<rtmps.host>/
+#                             (./default-ports.nix).
 #     ws://<host>:4455        obs-websocket for remote-control apps (Moblin,
 #                             Stream Deck, Companion), through mailroom's
 #                             gateway; the password is on the dashboard
@@ -214,7 +217,8 @@
 #   open in the firewall   8890/udp SRT ingest, 1935/tcp RTMP ingest,
 #                          1936/tcp RTMPS ingest (with rtmps.enable),
 #                          8740/tcp dashboard + API, 4455/tcp obs-websocket
-#                          gateway
+#                          gateway; 80/tcp and 443/tcp, the dashboard again
+#                          (with defaultPorts.enable)
 #   through the tunnel     8740/tcp alone, from the proxy's address (with
 #                          proxy.enable; modules/mailroom-tunnel)
 #   for the plugins        8081/tcp multichat and 8787/tcp chat-cards for every
@@ -885,6 +889,12 @@
   rtmpsAddress = "${rtmpsHost}:${toString cfg.listeners.rtmps.port}";
   rtmpsOrder = "acme-order-renew-${rtmpsHost}";
 
+  # The dashboard on the default ports (./default-ports.nix), for `connect`.
+  defaultPortAddresses = lib.optionals hostCfg.defaultPorts.enable (
+    ["http://${hostCfg.lanAddress}/"]
+    ++ lib.optional hostCfg.rtmps.enable "https://${rtmpsHost}/   (needs the DNS record RTMPS needs)"
+  );
+
   ctl = pkgs.writeShellApplication {
     name = "mailroom-ctl";
     runtimeInputs = [pkgs.coreutils pkgs.curl pkgs.jq];
@@ -1021,6 +1031,10 @@
         echo "Mailroom on ${config.networking.hostName}: what to paste where"
         echo
         echo "Dashboard (any user name; the token is the password)"
+        ${lib.concatMapStrings (address: ''
+          echo ${lib.escapeShellArg "  ${address}"}
+        '')
+        defaultPortAddresses}
         echo "  http://$lan_host:${toString cfg.api.port}/"
         if token=$(secret "$token_file"); then
           echo "  token  $token"
@@ -1184,6 +1198,7 @@
 in {
   imports = [
     inputs.mailroom.nixosModules.default
+    ./default-ports.nix
 
     # ---- A replaced static service is switched off ---------------------------
     # plugins.replaceStatic forces services.<name>.enable off, so that the
