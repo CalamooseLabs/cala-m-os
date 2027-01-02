@@ -63,7 +63,7 @@ Each `name` resolves to `modules/<name>/{configuration,home}.nix`. No paths, no 
 `fingerprint-scanner`, `flipperzero`, `solaar`, `streamdeck`, `bitfocus-companion`, `scanner`, `rpi-imager`, `teleprompter` (+DisplayLink), `ios`, `easyeffects`
 
 ### Networking / VPN / remote
-`tailscale`, `proton-vpn`, `vpn`, `wifi`, `bridge-internet` (dnsmasq + nftables NAT bridge), `lanserver`, `remote-desktop`, `ssh`, `openssh`, `mailroom-tunnel` (`calamoose.mailroomTunnel`: the WireGuard link `wg-mailroom` between the broadcast proxy and `broadcast`, one module for both ends, with the firewall fence that lets only tcp 8740 cross it; see [[Networking|Networking]])
+`tailscale`, `proton-vpn`, `vpn`, `wifi`, `bridge-internet` (dnsmasq + nftables NAT bridge), `lanserver`, `remote-desktop`, `ssh`, `openssh`, `mailroom-tunnel` (`calamoose.mailroomTunnel`: the WireGuard link `wg-mailroom` between the broadcast proxy and `broadcast`, one module for both ends, with the firewall fence that lets only the dashboard (tcp 8740) and remote feeds cross it, and the passing on of those feeds on the proxy (`sudo mailroom-feeds`); see [[Networking|Networking]])
 
 ### Security / secrets / identity
 `agenix`, `agenix-boot` (currently a no-op), `gpg`, `yubikey`, `proton-pass`, `user-switching`

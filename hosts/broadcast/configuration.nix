@@ -35,8 +35,8 @@
 #   from `mailroom-ctl connect`. Its remote-control app (Moblin: OBS remote
 #   control) takes ws://10.2.10.2:4455 with the password on the dashboard,
 #   "Ingest" as the main scene and "live" as the source. From outside the LAN
-#   neither reaches the box until the router forwards the ports (publicHost
-#   below).
+#   the feed comes in through the broadcast proxy (the addresses `mailroom-ctl
+#   connect` prints for it); the remote control does not.
 #   battlestation publishes its game feed to the ingest "battlestation" (OBS
 #   there: Settings > Stream > Custom, the server and stream key from
 #   `mailroom-ctl connect`). In mailroom's OBS that feed is the source
@@ -57,7 +57,7 @@
 #                                    settings.nix, broadcastProxy.domain)
 # That name is the broadcast proxy (hosts/broadcast-proxy; its header is the
 # runbook: the install, the bring-up in order, the accounts, the logs): a
-# small public server that ends https, signs people in with an account of
+# small box at the office that ends https, signs people in with an account of
 # their own (a password, and an authenticator code where the account has one)
 # and passes what they do on to this box. An account there is a full operator
 # of the stream: go live, end it, the scenes, the destinations, the guest
@@ -73,15 +73,19 @@
 # Between the two is a WireGuard tunnel (modules/mailroom-tunnel), which this
 # box dials: it is on DHCP behind the router, the router forwards nothing for
 # it, and the proxy has the public address. Through the tunnel the proxy
-# reaches mailroom's dashboard, tcp 8740, and nothing else: not sshd, not the
-# ingests, not the obs-websocket gateway, not multichat or chat-cards, and
-# nothing behind this box ("Firewall" below). mailroomd for its part believes
+# reaches mailroom's dashboard, tcp 8740, and remote feeds reach two ingest
+# ports (below); nothing else comes through: not sshd, not plain RTMP, not the
+# obs-websocket gateway, not multichat or chat-cards, and nothing behind this
+# box ("Firewall" below). mailroomd for its part believes
 # the proxy only from the proxy's end of the tunnel and only with the proxy
 # token, which is generated on this box (modules/mailroom, "From outside the
 # LAN").
-# The phone's feed and its remote-control app do NOT come this way: the
-# ingests and obs-websocket stay on the LAN, or behind the router's forwards
-# (publicHost below).
+# Remote feeds, a guest's or the phone's, go to the same name: SRT on 8890/udp
+# and RTMPS on 1936/tcp (settings.nix, broadcastProxy.feedPorts). The proxy
+# passes them on unopened and mailroom asks for the ingest's password here.
+# The dashboard shows such a sender as 198.18.x.x; `sudo mailroom-feeds` on
+# the proxy has the real address. The remote-control app does NOT come this
+# way: obs-websocket stays on the LAN.
 #
 # What this box has for the bring-up (the proxy's header has the order):
 #   sudo mailroom-tunnel-key        this end's public key, for settings.nix
@@ -607,19 +611,21 @@
 # Nothing else of mailroom's is reachable: OBS's own websocket (4460) listens
 # on every interface but is not opened, the rest is on loopback.
 # The tunnel to the broadcast proxy (wg-mailroom, 10.3.10.2) is one more
-# interface and NOT one more LAN. Of everything above, one port is reachable
+# interface and NOT one more LAN. Of everything above, this is reachable
 # through it:
 #   TCP  8740  mailroom's dashboard and API, from 10.3.10.1 (the proxy's end)
+#   UDP  8890, TCP 1936   SRT and RTMPS feeds from outside, from 198.18.0.0/15
+#              (the addresses the proxy gives their senders)
 # and everything else that arrives over it is dropped, whatever this host has
 # open elsewhere, by a chain of its own ahead of the host's firewall
 # (mailroom-tunnel-in; modules/mailroom-tunnel has the rules and why they
 # stand even while the firewall is stopped). Nothing is forwarded between the
 # tunnel and the LAN. The box opens no port for the tunnel either: it dials
 # the proxy (udp 51820 there), and the answers are an established flow.
-# So this box has one VPN, for the dashboard alone, and still no reverse proxy,
+# So this box has one VPN, for the dashboard and remote feeds, and still no reverse proxy,
 # and no TLS of its own but the RTMPS ingest's: https ends on the proxy, which
-# speaks plain http to the dashboard inside the tunnel. What else reaches the box from outside (the
-# ingests, once the router forwards them) is the UniFi router's to decide.
+# speaks plain http to the dashboard inside the tunnel. Nothing else reaches
+# the box from outside: the studio's router forwards nothing to it.
 {
   lib,
   initialInstallMode,
@@ -968,13 +974,10 @@ in {
       };
 
       services.mailroom = {
-        # publicHost stays the LAN address (the module's default): it is what
-        # the dashboard's connect panel and the guest invites print for
-        # encoders. Once the router forwards the ingest ports (8890/udp, and
-        # 1935/tcp for RTMP) under a public name, set that name here; the
-        # dashboard keeps answering to the LAN address, and `mailroom-ctl
-        # connect` then prints the strings for both.
-        # publicHost = "<public name>";
+        # publicHost, what the dashboard's connect panel and the guest invites
+        # print for encoders, is the module's: the LAN address until both keys
+        # of the tunnel to the broadcast proxy are in settings.nix, the public
+        # name from then on. `mailroom-ctl connect` then prints both.
 
         # More names the dashboard answers to, besides the LAN address, the
         # bare host name and, with proxy.enable, the proxy's public name

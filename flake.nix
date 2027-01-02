@@ -266,9 +266,9 @@
       # every site under hosts/cala-web/sites. Deploy notes in its configuration.nix.
       cala-web = mkSystem "cala-web" {};
 
-      # The broadcast proxy (Hetzner Cloud CPX02, x86_64): the public sign-in
-      # gateway in front of broadcast's mailroom dashboard, which it reaches
-      # through a WireGuard tunnel. Takes the PRIVATE mailroom input and holds
+      # The broadcast proxy (Zima Board 2 at the office): the public sign-in
+      # gateway in front of broadcast's mailroom dashboard and the way in for
+      # remote feeds, both through a WireGuard tunnel. Takes the PRIVATE mailroom input and holds
       # no token for it: built on devbox as root, never on the box. The
       # runbook is the header of its configuration.nix.
       broadcast-proxy = mkSystem "broadcast-proxy" {};

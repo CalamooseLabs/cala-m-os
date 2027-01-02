@@ -92,7 +92,7 @@ the nixpkgs version, not the label).
 | `devbox` | Framework 16 (AMD, RTX 5070) | `debugger` | `2.1.0` | Main daily laptop — dev, printing, OBS |
 | `battlestation` | AM5 desktop (B850) | `gamer` | `3.0.0` | Gaming desktop — also the game/stream source |
 | `lanstation` | Intel desktop (B760) | `gamer` | `1.0.0` | LAN gaming station — RTX 5090 host; splits into a GPU-passthrough gaming VM (WIP) |
-| `broadcast` | Intel desktop (B760-BROADCAST) | `streamer` | `2.0.0` | Headless GPU mailroom host — mailroom's own OBS on the RTX Pro 4000, out to Twitch + YouTube, run from its LAN dashboard; multichat, chat-cards and cobblemon-overlay beside it (static services today, each movable to a mailroom plugin). Its dashboard is also reachable from outside the LAN, through `broadcast-proxy` |
+| `broadcast` | Intel desktop (B760-BROADCAST) | `streamer` | `2.0.0` | Headless GPU mailroom host — mailroom's own OBS on the RTX Pro 4000, out to Twitch + YouTube, run from its LAN dashboard; multichat, chat-cards and cobblemon-overlay beside it (static services today, each movable to a mailroom plugin). Its dashboard is also reachable from outside the LAN, and takes remote feeds, through `broadcast-proxy` |
 | `homelab` | Minisforum MS-02 | `server` | `2.1.0-beta` | Homelab VM host — runs `media` + `torrent` + `security` |
 | `livedata` | Minisforum MS-01 | `server` | `1.0.0-alpha` | App/VM host — runs `openreturn` + `quorumcall` |
 | `simple` | Framework 13 | `basic` | `1.0.0` | Minimal desktop setup |
@@ -103,7 +103,7 @@ the nixpkgs version, not the label).
 | `tci-private` | TCI-LOCAL | `server` | `1.0.0` | The Cobblemon Initiative soul-link fleet — LAN box |
 | `tci-ai` | Threadripper (TRX50-SAGE) | `server` | `0.1.0-alpha` | AI server for The Cobblemon Initiative 2 — a language model on an RTX 5090 decides what the townspeople do and say; two Steam Big Picture microVMs (`lanstation-1` + `lanstation-2`) that are off until an HTTP request starts them |
 | `cala-web` | Hetzner Cloud CPX02 (x86_64 VM) | `webmaster` | `1.0.0` | Public web server — Caddy auto-HTTPS for every site under `hosts/cala-web/sites/` |
-| `broadcast-proxy` | Hetzner Cloud CPX02 (x86_64 VM) | `webmaster` | `1.0.0` | Public sign-in gateway in front of `broadcast`'s mailroom dashboard (`https://stream.thecompany.inc/`): Caddy ends https, mailroom-proxy signs people in with accounts of their own and forwards to the dashboard through a WireGuard tunnel that `broadcast` dials. An account is a full operator of the stream; managing plugins and the OBS desktop take an admin account. No secrets backend and no GitHub token on the box: built on devbox and pushed, first installed with nixos-anywhere |
+| `broadcast-proxy` | Zima Board 2 (ZIMA-PROXY), at the office | `webmaster` | `2.0.0` | Public sign-in gateway in front of `broadcast`'s mailroom dashboard (`https://stream.thecompany.inc/`), and the way in for remote video feeds (SRT, RTMPS), which it passes on to `broadcast` unopened: Caddy ends https, mailroom-proxy signs people in with accounts of their own and forwards to the dashboard through a WireGuard tunnel that `broadcast` dials. An account is a full operator of the stream; managing plugins and the OBS desktop take an admin account. No secrets backend and no GitHub token on the box: built on devbox and pushed, first installed with nixos-anywhere |
 
 ### MicroVM guests
 
@@ -124,8 +124,8 @@ the nixpkgs version, not the label).
 > addition to running as `livedata` guests. `iso` is the custom installer image (see
 > [Getting Started](#getting-started)); `installer-kexec{,-vm}{,-aarch64}` are the same
 > installer as RAM-only kexec images, which `sudo cala-reinstall` (on every physical host)
-> boots a running machine into to reinstall it with no USB stick or ISO. The three Hetzner
-> Cloud hosts (`tci-cloud`, `cala-web`, `broadcast-proxy`) share `machines/modules/hetzner-cloud` for Hetzner's routed (Layer 3)
+> boots a running machine into to reinstall it with no USB stick or ISO. The two Hetzner
+> Cloud hosts (`tci-cloud`, `cala-web`) share `machines/modules/hetzner-cloud` for Hetzner's routed (Layer 3)
 > network: IPv4 over DHCP until `calamoose.hetznerCloud.ipv4Address` pins it as a static
 > /32, static IPv6 via `ipv6Address` (Hetzner configures IPv6 statically, there are no router advertisements to rely on).
 

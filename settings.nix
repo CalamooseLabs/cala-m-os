@@ -50,26 +50,46 @@
 
     # Tunnel subnet — the WireGuard link between the broadcast proxy and broadcast
     # (modules/mailroom-tunnel). A /30: these two addresses and nothing routed behind
-    # either. Not a LAN: no gateway, no DHCP, and the only thing that crosses it is the
-    # proxy's requests to broadcast's dashboard. Nothing else on either end's network
-    # may use these addresses: each end refuses the other's address on every interface
-    # but the tunnel.
+    # either. Not a LAN: no gateway, no DHCP, and what crosses it is the proxy's
+    # requests to broadcast's dashboard and the remote video feeds it passes on.
+    # Nothing else on either end's network may use these addresses: each end refuses
+    # the other's address on every interface but the tunnel.
     tunnel = {
       subnet = "10.3.10.0/30";
       prefixLength = 30;
       proxy = "10.3.10.1";
       broadcast = "10.3.10.2";
+      # What the senders of remote feeds look like on broadcast. The proxy gives each
+      # sender one address out of this range, always the same one, so that broadcast's
+      # lockout for wrong passwords hits one sender and not all of them. The range is
+      # set aside for network tests (RFC 2544) and no real network uses it, so it
+      # cannot clash with the studio's, the office's or a sender's own.
+      senders = {
+        subnet = "198.18.0.0/15";
+        first = "198.18.0.1";
+        last = "198.19.255.254";
+      };
     };
   };
 
   # The broadcast proxy: the public login gateway in front of broadcast's mailroom
-  # dashboard (hosts/broadcast-proxy), and the WireGuard tunnel between the two
+  # dashboard and the way in for remote video feeds (hosts/broadcast-proxy, a Zima
+  # Board 2 at the office), and the WireGuard tunnel between the two
   # (modules/mailroom-tunnel; its addresses are ip.tunnel above).
   broadcastProxy = {
-    # The public name; an A record must point at the server.
+    # The public name: browsers, remote feeds and broadcast's end of the tunnel all
+    # use it. It must lead to the office's public address (an A record, or a CNAME to
+    # the office router's dynamic-DNS name).
     domain = "stream.thecompany.inc";
     # WireGuard, udp, on the proxy (the end that listens; broadcast dials it).
     port = 51820;
+    # Ports of broadcast's ingests that the proxy passes through the tunnel, as they
+    # are: 8890/udp is SRT, 1936/tcp is RTMPS. Plain RTMP (1935/tcp) stays out. Both
+    # lists empty: no remote feeds, the dashboard only.
+    feedPorts = {
+      udp = [8890];
+      tcp = [1936];
+    };
     # Filled in after each box's first boot (`sudo mailroom-tunnel-key` prints it), then
     # both hosts are deployed again. null = that side has no peer yet (the interface
     # exists, idle).
@@ -77,9 +97,10 @@
       proxy = null;
       broadcast = null;
     };
-    # The proxy's public IPv4 (Hetzner Cloud Console), what broadcast dials. The address
-    # alone: the port is `port` above. null until known.
-    endpoint = null;
+    # Where broadcast dials: the same name as `domain`, looked up again every few
+    # minutes, so a new office address needs no deploy. An IPv4 address works too. No
+    # port: that is `port` above.
+    endpoint = "stream.thecompany.inc";
   };
 
   # The homelab status dashboard (hosts/monitor, services/cala-health). The `monitor`

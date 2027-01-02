@@ -1,7 +1,7 @@
 {isDefaultUser, ...}: let
   uuid = baseNameOf (toString ./.);
 
-  # Deliberately lean: an internet-facing 1 GB box (cala-web, broadcast-proxy)
+  # Deliberately lean: an internet-facing box (cala-web with its 1 GB, broadcast-proxy)
   # managed remotely from devbox. Unlike `server`, there's no yubikey module:
   # it brings the yubioath-flutter GUI, which a headless box with a 20 GB disk
   # doesn't need. There's also no rebuild-config/restore-config, because

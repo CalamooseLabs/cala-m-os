@@ -20,7 +20,7 @@ A **user profile** is a directory under `users/` that declares which [[modules|M
 | `mixer` | A/V persona (defined but currently unused by any host) |
 | `server` | Headless server persona (`homelab`, `livedata`, `openreturn`, `quorumcall`, `media`, `torrent`, `security`, `vault`, `tci-cloud`, `tci-private`) |
 | `streamer` | Headless stream-box persona (`broadcast`): mailroom, multichat, chat-cards, cobblemon-overlay, plus btop, git and neovim for the SSH login (no `nh` / `rebuild-config`: rebuilds there are `sudo nixos-rebuild`). The host adds `nix-github-token` and `mailroom-tunnel` through `extra_user_modules` |
-| `webmaster` | Lean headless persona for the Internet-facing Hetzner boxes (`cala-web`, `broadcast-proxy`): agenix (for its options only; secrets are off on both), bash, btop, neovim, nh, openssh. No `yubikey` module and no `rebuild-config`: both boxes are deployed from devbox and have no `/etc/nixos` checkout. `broadcast-proxy` adds `mailroom-proxy` and `mailroom-tunnel` through `extra_user_modules` |
+| `webmaster` | Lean headless persona for the Internet-facing boxes (`cala-web`, `broadcast-proxy`): agenix (for its options only; secrets are off on both), bash, btop, neovim, nh, openssh. No `yubikey` module and no `rebuild-config`: both boxes are deployed from devbox and have no `/etc/nixos` checkout. `broadcast-proxy` adds `mailroom-proxy` and `mailroom-tunnel` through `extra_user_modules` |
 | `kiosk` | A machine that shows one thing (`camera-monitor`): agenix (for its options only), bash, btop, neovim, nh, openssh. What it shows is a module the host adds through `extra_user_modules` |
 | `developer` | Headless TTY dev persona (`ai`) |
 | `void` | Minimal persona (`ephemeral`) |

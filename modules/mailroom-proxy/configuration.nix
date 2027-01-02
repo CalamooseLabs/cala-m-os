@@ -54,13 +54,13 @@
 #      tunnel's fence lets only this user open connections into the tunnel,
 #      and only to tcp 8740.
 #      Loopback is this box, so what listens on it counts. Today that is
-#      sshd (keys only), Caddy's two ports and the box's resolver
-#      (systemd-resolved, 127.0.0.53). Caddy's admin API would be one more,
-#      and the mailroom module turns it off for that reason (below, "Caddy").
+#      sshd (keys only) and Caddy's two ports. Caddy's admin API would be one
+#      more, and the mailroom module turns it off for that reason (below,
+#      "Caddy").
 #      What this does not close: a daemon that was taken over can still have
-#      names looked up by the resolver, a slow way to pass data out, and can
-#      put what it knows into the answer to a request that came in through
-#      Caddy. The filter keeps it from opening connections of its own; it
+#      names looked up by the box's name service, a slow way to pass data
+#      out, and can put what it knows into the answer to a request that came
+#      in through Caddy. The filter keeps it from opening connections of its own; it
 #      does not keep on the box what the daemon can read.
 #   4. mailroomd on broadcast takes the upstream token from this box's tunnel
 #      address alone (modules/mailroom, "From outside the LAN") and writes the
@@ -425,10 +425,10 @@ in {
       # 110 kB each.
       # Measured with Caddy 2.11.4, the pinned one, on this host's Caddyfile
       # and behind this host's firewall, from ONE address and without an
-      # account: 5000 such requests took Caddy from 52 MB to 616 MB. This box
-      # has 1 GB. With the rule the same address got 64 of them and 4936
-      # resets, Caddy stood at 59 MB, and the sign-in page answered another
-      # address as before.
+      # account: 5000 such requests took Caddy from 52 MB to 616 MB (the small
+      # server this was measured for had 1 GB; the Zima Board has 16). With the
+      # rule the same address got 64 of them and 4936 resets, Caddy stood at
+      # 59 MB, and the sign-in page answered another address as before.
       #
       # Why 64. The gateway lets one address have 56 requests in progress, 48
       # signed in and 8 not (its limits.connectionsPerAddress and
@@ -494,7 +494,7 @@ in {
       assertions = [
         {
           assertion = iptablesFirewall;
-          message = "modules/mailroom-proxy: the cap on connections per address to tcp ${capPortsText} (\"One address, ${toString capConnections} connections\" in that file) is a rule in nixpkgs' iptables firewall, and this configuration does not run that firewall (networking.firewall.enable, networking.nftables.enable). Without the cap one address can fill Caddy's memory on a 1 GB box. Write the rule for the firewall in use there before changing the backend: with nftables it needs a table of its own with a chain ahead of the firewall's, as modules/mailroom-tunnel has (networking.firewall.extraInputRules come after the accepts for the open ports and refuse nothing).";
+          message = "modules/mailroom-proxy: the cap on connections per address to tcp ${capPortsText} (\"One address, ${toString capConnections} connections\" in that file) is a rule in nixpkgs' iptables firewall, and this configuration does not run that firewall (networking.firewall.enable, networking.nftables.enable). Without the cap one address can take as much of the box's memory as it likes. Write the rule for the firewall in use there before changing the backend: with nftables it needs a table of its own with a chain ahead of the firewall's, as modules/mailroom-tunnel has (networking.firewall.extraInputRules come after the accepts for the open ports and refuse nothing).";
         }
       ];
       networking.firewall.extraCommands = lib.mkIf iptablesFirewall capCommands;

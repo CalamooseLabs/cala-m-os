@@ -97,7 +97,8 @@
 # switch does four things here:
 #   - this end of the tunnel (10.3.10.2; the box dials out, nothing is
 #     forwarded on the router), fenced so that the proxy reaches tcp 8740, the
-#     dashboard, and nothing else on this box;
+#     dashboard, and the ingest ports of broadcastProxy.feedPorts, and nothing
+#     else on this box;
 #   - api.trustedProxies = the proxy's end of the tunnel (10.3.10.1), the one
 #     address the proxy token counts from;
 #   - api.proxyTokenFile = a token generated on this box (below). A request
@@ -106,6 +107,21 @@
 #     token itself never leaves this box;
 #   - api.allowedHosts gains the public name (settings.nix,
 #     broadcastProxy.domain): the proxy passes the Host header on as typed.
+# Remote feeds (a guest, the phone out of the house) take the same way: the
+# proxy passes what arrives on broadcastProxy.feedPorts (SRT and RTMPS) on to
+# the ingests here, unopened, and mailroom asks for the ingest's password as
+# always. From the deploy on that has both tunnel keys, publicHost is the public
+# name, so the dashboard's connect panel and the guest invites print addresses
+# that work from anywhere. In the studio use the LAN address all the same
+# (`mailroom-ctl connect` prints both): the public one goes through the
+# office's internet line and back.
+#   RTMPS      checks the name in the certificate, rtmps.host. From outside,
+#              that name has to lead to the proxy, and on the LAN to this box:
+#              two records, the public one and one on the LAN's own resolver.
+#   RTMP       without TLS is not passed on. An invite still prints that line
+#              (mailroom knows one list of protocols): it works on the LAN only.
+#   Plugins    the dashboard links a plugin's page under publicHost too, where
+#              nothing answers: open it under the LAN address.
 # The token is copied to the proxy once, without showing it (from a machine
 # that reaches both):
 #
@@ -884,6 +900,19 @@
     then hostCfg.lanAddress
     else cfg.publicHost;
 
+  # Remote feeds through the proxy (header, "From outside the LAN"): what this
+  # box offers of broadcastProxy.feedPorts, and whether the tunnel has both its
+  # keys, before which nothing can come through it.
+  feedPorts = cala-m-os.broadcastProxy.feedPorts;
+  relayedPorts = feedPorts.udp ++ feedPorts.tcp;
+  relayReady =
+    hostCfg.proxy.enable
+    && relayedPorts != []
+    && lib.all (key: key != null) (lib.attrValues cala-m-os.broadcastProxy.publicKeys);
+  # Whether plain RTMP is offered on the public name: unless that is the proxy,
+  # which passes on only what feedPorts says.
+  rtmpOutside = publicHost != proxyDomain || lib.elem cfg.listeners.rtmp.port feedPorts.tcp;
+
   # What the RTMPS certificate is for, and the unit that orders and renews it.
   rtmpsHost = hostCfg.rtmps.host;
   rtmpsAddress = "${rtmpsHost}:${toString cfg.listeners.rtmps.port}";
@@ -994,8 +1023,10 @@
         echo "  SRT    srt://$host:${toString cfg.listeners.srt.port}?streamid=publish:$name:$user:$pw&pkt_size=1316"
       ''}
         ${lib.optionalString cfg.listeners.rtmp.enable ''
-        echo "  RTMP   rtmp://$host:${toString cfg.listeners.rtmp.port}/$name?user=$user&pass=$pw"
-        echo "         as server + stream key:  rtmp://$host:${toString cfg.listeners.rtmp.port}/$name   ?user=$user&pass=$pw"
+        if [ "$host" = "$lan_host" ] || ${lib.boolToString rtmpOutside}; then
+          echo "  RTMP   rtmp://$host:${toString cfg.listeners.rtmp.port}/$name?user=$user&pass=$pw"
+          echo "         as server + stream key:  rtmp://$host:${toString cfg.listeners.rtmp.port}/$name   ?user=$user&pass=$pw"
+        fi
       ''}
         ${lib.optionalString cfg.listeners.rtmps.enable ''
         # under the certificate's name, whatever $host is
@@ -1381,7 +1412,8 @@ in {
       # ---- The login proxy: this end of the tunnel -------------------------
       # proxy.enable makes this box the "broadcast" end of the WireGuard link
       # to the proxy; modules/mailroom-tunnel has the interface, its key and
-      # the firewall rules that leave the proxy nothing but the dashboard.
+      # the firewall rules that leave the proxy nothing but the dashboard and
+      # the feed ports.
       # The guard is on the option's existence, which a definition inside a
       # false mkIf would still need (asserted below with what to do).
       // lib.optionalAttrs hasTunnel {
@@ -1401,6 +1433,14 @@ in {
         # firewall admits it and the proxy's upstream URL names it.
         assertion = !(hostCfg.proxy.enable && hasTunnel) || cfg.api.port == config.calamoose.mailroomTunnel.dashboardPort;
         message = "services.mailroom.api.port (${toString cfg.api.port}) is not the port the tunnel to the login proxy lets through (calamoose.mailroomTunnel.dashboardPort). Change that option's default in modules/mailroom-tunnel and deploy both hosts.";
+      }
+      {
+        assertion =
+          !hostCfg.proxy.enable
+          || lib.subtractLists (lib.optional cfg.listeners.srt.enable cfg.listeners.srt.port) feedPorts.udp
+          ++ lib.subtractLists (lib.optional cfg.listeners.rtmp.enable cfg.listeners.rtmp.port ++ lib.optional cfg.listeners.rtmps.enable cfg.listeners.rtmps.port) feedPorts.tcp
+          == [];
+        message = "settings.nix: broadcastProxy.feedPorts names a port on which mailroom takes no feed here. The ingests are services.mailroom.listeners: srt (udp), rtmp and rtmps (tcp).";
       }
       {
         # Without plugins there is nothing to run in a moved service's place.
@@ -1449,9 +1489,14 @@ in {
           passwordFile = ingestPasswordFile name;
         });
 
-      # What the connect panel and the guest invites print. A host that is
-      # reached from outside under a public name sets publicHost itself.
-      publicHost = lib.mkDefault hostCfg.lanAddress;
+      # What the connect panel and the guest invites print: the public name as
+      # soon as remote feeds can come through the proxy, the LAN address until
+      # then. A host that is reached from outside in another way sets it itself.
+      publicHost = lib.mkDefault (
+        if relayReady
+        then proxyDomain
+        else hostCfg.lanAddress
+      );
 
       # ---- The dashboard, from the LAN -------------------------------------
       # The box is headless, so the dashboard listens on every address and is
@@ -1465,10 +1510,8 @@ in {
       # outside the LAN"): mailroomd takes proxyTokenFile from trustedProxies,
       # the proxy's end of the tunnel, and from no other address (there it is
       # a wrong token like any other), and answers to the public name, which
-      # the proxy sends on as the Host header. The name goes into
-      # allowedHosts and NOT into publicHost: that one is printed into the
-      # encoder and guest connection strings, and the ingests are not behind
-      # the proxy.
+      # the proxy sends on as the Host header. The name is in allowedHosts
+      # whether or not it is publicHost as well (above).
       api = {
         listenAddress = "0.0.0.0";
         openFirewall = true;
@@ -1495,6 +1538,9 @@ in {
       obsWebSocket = {
         enable = true;
         openFirewall = true;
+        # The proxy does not pass this port on, so the dashboard shows the LAN
+        # address for it, also when publicHost is the public name.
+        publicUrl = lib.mkIf relayReady "ws://${hostCfg.lanAddress}:${toString cfg.obsWebSocket.port}";
       };
 
       # ---- Never on the air by itself --------------------------------------
