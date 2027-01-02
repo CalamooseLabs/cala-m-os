@@ -562,35 +562,49 @@
 #      cut leaves the box off until somebody walks to it. Cut the power once,
 #      off air, to see it come back by itself.
 #
-# ── 4K, step by step ────────────────────────────────────────────────────────
-# YouTube can get 3840x2160 at 60 fps in HEVC, with Twitch at 1080p60 beside it
-# as before. Nothing of it has run on this card yet, so the canvas stays at
-# 1080p30 until these have passed ON THE BOX, off air, in this order, inside
-# tmux and with the OBS desktop closed. The first FAIL ends it:
-#        sudo mailroom-ctl canvas default
-# and the box is back at 1080p30 (a reboot does the same). Then try the same
-# steps from 2 on with `canvas 1440p60`.
-#   1. sudo mailroom-gpu-check --level quick,host,nvenc     (about 10 minutes)
-#      N05 is the line that counts: "2160p60 in HEVC keeps up". Anything else
-#      there: go on with 1440p60. N02 is about Twitch's Enhanced
-#      Broadcasting, a heavier plan than this one: its FAIL does not matter here.
-#   2. sudo mailroom-ctl canvas 4k60
-#      and after two minutes `sudo mailroom-ctl status`: the program output at
-#      3840x2160@60 once something runs, "encoder plan nvenc", no SOFTWARE.
-#   3. sudo mailroom-gpu-check --level display,outputs      (about 12 minutes)
-#      D04 PASS: OBS draws 4K in under half the time it has. O01 PASS: it leaves
-#      OBS as 3840x2160 at 60.
-#   4. YouTube itself: its key on Variable resolution (YouTube Studio), a stream
-#      set to PRIVATE there, Twitch switched off on the dashboard, Go live for
-#      10 minutes with the real feeds. Studio's stream health has no warning,
-#      and the video's quality menu offers 2160p60 a few minutes later. Twitch
-#      back on. (With test keys, `--level youtube` does this by itself.)
-#   5. The line, with Twitch on, in a rehearsal or that private stream: the
-#      dashboard says "sending" about 54 Mbit/s and no "falling behind" for ten
-#      minutes. The line has to hold 70 Mbit/s of upload for this (the sum and
-#      a third); measure it wired, at the hour of the show. Then set
-#      network.uplinkMbps below to what was measured.
-# After all five: write the "4k60" values into obs.video below, commit, switch.
+# ── Setups: 1080p30 and the full one ────────────────────────────────────────
+# What the box streams is one of these, changed off air and without a rebuild:
+#   sudo mailroom-ctl setup default    1080p30, Twitch at 1080p beside it: what
+#                                      this file sets, for an IRL stream, and
+#                                      what the box starts with
+#   sudo mailroom-ctl setup full       everything at once: YouTube at 2160p60
+#                                      in HEVC, Twitch's Enhanced Broadcasting
+#                                      at 1440p60, a vertical on both
+#   sudo mailroom-ctl setup 4k60       YouTube at 2160p60, Twitch at 1080p60
+#   sudo mailroom-ctl setup 1440p60    YouTube at 1440p60, Twitch at 1080p60
+# A reboot and a rebuild go back to default. They are
+# calamoose.mailroom.setups below.
+#
+# "full" has not run on this card with mailroom yet. Before a show does, these
+# have to pass ON THE BOX, off air, in this order, inside tmux and with the OBS
+# desktop closed. The first FAIL ends it: `sudo mailroom-ctl setup default`.
+#   1. sudo mailroom-gpu-check --level quick,host,nvenc     (about 15 minutes)
+#      N06 is the line that counts: everything at once. PASS: go on. A WARN
+#      that names preset p5, or the YouTube vertical at 30 fps: put that into
+#      setups.full below (obs.video.nvenc.preset, obs.vertical.fpsDivisor) and
+#      rebuild. "only with Twitch's own transcoding": Creator Dashboard >
+#      Settings > Stream has to show that for the channel; if it does not,
+#      twitch.maxVideoTracks asks Twitch for fewer qualities.
+#   2. sudo mailroom-gpu-check --level stock-twitch         (about 10 minutes)
+#      T01: Twitch takes this card at 1440p with Enhanced Broadcasting.
+#   3. sudo mailroom-ctl setup full
+#      and after two minutes `sudo mailroom-ctl status`: "encoder plan nvenc",
+#      no SOFTWARE.
+#   4. sudo mailroom-gpu-check --level display,outputs      (about 12 minutes)
+#      D04: OBS draws 4K in under half the time it has. O01: YouTube's stream
+#      leaves as 3840x2160 at 60.
+#   5. sudo mailroom-gpu-check --level twitch               (about 6 minutes)
+#      W01-W05, in Twitch's bandwidth test, which nobody sees: the 1440p ladder
+#      and Dual Format, accepted and steady.
+#   6. The line. Everything together sends about 70 Mbit/s: 35 for YouTube, 12
+#      for its vertical, about 22.5 for Twitch and the sound. With a third to
+#      spare the line has to hold 91 Mbit/s of upload, measured wired, at the
+#      hour of the show. (62 and 80 when Twitch transcodes for the channel.)
+#      Set network.uplinkMbps below to what was measured.
+#   7. All of it for real: YouTube's test keys in ("Left out until their
+#      secrets exist" below), then `--level youtube,uplink`. That is the one
+#      check that sends everything to both platforms at once, and nothing of
+#      it is public. YouTube's keys on Variable resolution (YouTube Studio).
 # Good to know: YouTube has no low-latency mode for 4K (chat answers come some
 # seconds later), and an hour of it is about 16 GB on the boot disk, where the
 # program recording stays for a day.
@@ -921,23 +935,42 @@ in {
         # https://broadcast.calamooselabs.com/ with the certificate and the DNS
         # record above. 8740 keeps working (modules/mailroom/default-ports.nix).
         defaultPorts.enable = true;
-        # Picture sizes to try on the box without a rebuild ("4K, step by step"
-        # in the header): `sudo mailroom-ctl canvas 4k60`, and `... canvas
-        # default` or a reboot for the way back. 4K is in HEVC: one H.264 stream
-        # of that size at 60 fps has to fit on a single encoder engine of the
-        # card and by NVIDIA's figures barely does, and YouTube asks 35 Mbit/s
-        # for HEVC where it asks 50 for H.264.
-        canvases = {
-          "1440p60" = {
-            width = 2560;
-            height = 1440;
-            fps = 60;
-          };
-          "4k60" = {
+        # What `sudo mailroom-ctl setup <name>` changes to (header, "Setups");
+        # `... setup default` is this file without any of them. 4K is in HEVC:
+        # one H.264 stream of that size at 60 fps has to fit on a single
+        # encoder engine of the card and by NVIDIA's figures barely does, and
+        # YouTube asks 35 Mbit/s for HEVC where it asks 50 for H.264.
+        setups = let
+          force = lib.mapAttrsRecursive (_: lib.mkForce);
+          uhd = {
             width = 3840;
             height = 2160;
             fps = 60;
             codec = "hevc";
+          };
+        in {
+          "1440p60".services.mailroom = force {
+            obs.video = {
+              width = 2560;
+              height = 1440;
+              fps = 60;
+            };
+          };
+          "4k60".services.mailroom = force {obs.video = uhd;};
+          # Twitch is given 1440p, the most it takes, out of the 4K picture by
+          # mailroom itself. The vertical canvas is on already: YouTube's
+          # stream of it still goes out only when it is armed for the show,
+          # Twitch's goes with Dual Format.
+          full = {
+            services.mailroom = force {
+              obs.video = uhd;
+              destinations.twitch.twitch = {
+                encode = "enhanced";
+                dualFormat = true;
+              };
+            };
+            # Twitch's key is loaded by the relay too then.
+            calamoose.secrets."stream-key-twitch".restartUnits = ["mailroom-twitch-relay.service"];
           };
         };
         # The dashboard from outside the LAN, through the broadcast proxy
@@ -1001,9 +1034,7 @@ in {
           # NEXT (youtube level, Y02 — needs the test keys below):
           #   video.codec = "hevc";
           #
-          # NEXT (header, "4K, step by step", all of it passed): the values of
-          #   calamoose.mailroom.canvases."4k60" above. YouTube then gets
-          #   3840x2160; Twitch stays at 1080p and the vertical at 1080x1920.
+          # To try others without changing this: the setups above.
           video = {
             width = 1920;
             height = 1080;
