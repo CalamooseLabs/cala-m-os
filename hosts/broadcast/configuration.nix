@@ -18,7 +18,8 @@
 # multichat, chat-cards and cobblemon-overlay to plugins" below).
 #
 # It is managed from the LAN:
-#   http://10.2.10.2:8740/   mailroom's dashboard, day to day
+#   http://10.2.10.2/        mailroom's dashboard, day to day (also on :8740,
+#                            and as https://broadcast.calamooselabs.com/)
 #   ssh hub@10.2.10.2        the keys in users/streamer/public_keys;
 #                            `sudo mailroom-ctl connect` prints every address,
 #                            password and the dashboard token
@@ -597,6 +598,8 @@
 #   TCP  1936  RTMPS ingest (RTMP inside TLS)
 #   TCP  4455  obs-websocket gateway
 #   TCP  8740  mailroom's dashboard and API
+#   TCP  80    the same dashboard, through nginx on this box; 443 too, as
+#              https://broadcast.calamooselabs.com
 # 8081, 8787 and 8082 are opened twice over while the three run as static
 # services: by their own modules, and by modules/mailroom for the plugins of
 # the same ports (a plugin cannot open one). The rules are the same, so a
@@ -908,6 +911,10 @@ in {
         # a certificate that encoders refuse. The switch that brings this
         # restarts MediaMTX once, and every feed reconnects: off air.
         rtmps.enable = true;
+        # The dashboard without a port in the address: http://10.2.10.2/, and
+        # https://broadcast.calamooselabs.com/ with the certificate and the DNS
+        # record above. 8740 keeps working (modules/mailroom/default-ports.nix).
+        defaultPorts.enable = true;
         # Picture sizes to try on the box without a rebuild ("4K, step by step"
         # in the header): `sudo mailroom-ctl canvas 4k60`, and `... canvas
         # default` or a reboot for the way back. 4K is in HEVC: one H.264 stream
