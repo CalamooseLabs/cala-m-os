@@ -20,7 +20,7 @@
 #                             gateway; the password is on the dashboard
 #                             (Setup > Remote control)
 #     sudo mailroom-ctl ...   over SSH: connect | status | live | stop | scene
-#                             | canvas
+#                             | setup
 #
 # and, where a host turns calamoose.mailroom.proxy.enable on, from anywhere:
 #
@@ -937,8 +937,9 @@
         stop           end the show, or the rehearsal
         scene <name>   auto, live, low, offline, brb, starting, ending or privacy,
                        or any OBS scene by its name
-        canvas <name>  run OBS at another picture size, off air: ${lib.concatStringsSep ", " (["default"] ++ lib.attrNames hostCfg.canvases)};
-                       until `canvas default`, a reboot or a rebuild
+        setup <name>   change to another set of stream settings, off air:
+                       ${lib.concatStringsSep ", " (["default"] ++ lib.attrNames hostCfg.setups)};
+                       until `setup default`, a reboot or a rebuild
         proxy-token    the token the login proxy presents to mailroomd, alone on
                        stdout: for the one-time copy to the proxy, through a pipe
       Everything but proxy-token is also on the dashboard. It reads the secrets in
@@ -952,7 +953,7 @@
       }
 
       case "''${1:-}" in
-        connect | status | live | stop | scene | canvas | proxy-token) ;;
+        connect | status | live | stop | scene | setup | proxy-token) ;;
         "" | help | -h | --help)
           usage
           exit 0
@@ -1168,24 +1169,24 @@
       }
       }
 
-      # Another picture size (calamoose.mailroom.canvases) is a variant of the
+      # Another setup (calamoose.mailroom.setups) is a variant of the
       # installed system, built with it: switching to one takes no rebuild and
       # changes nothing about the next boot. `default` is the way back and must
       # work on a bad day, so a mailroomd that does not answer does not stop it.
-      canvas() {
+      setup() {
         local system=/nix/var/nix/profiles/system target
         case "$1" in
           default) target="$system" ;;
-          ${lib.concatStringsSep " | " (map lib.escapeShellArg (lib.attrNames hostCfg.canvases ++ ["-"]))}) target="$system/specialisation/canvas-$1" ;;
-          *) die "canvas: which one? (${lib.concatStringsSep ", " (["default"] ++ lib.attrNames hostCfg.canvases)})" ;;
+          ${lib.concatStringsSep " | " (map lib.escapeShellArg (lib.attrNames hostCfg.setups ++ ["-"]))}) target="$system/specialisation/setup-$1" ;;
+          *) die "setup: which one? (${lib.concatStringsSep ", " (["default"] ++ lib.attrNames hostCfg.setups)})" ;;
         esac
-        [ -x "$target/bin/switch-to-configuration" ] || die "the installed system has no canvas $1 ($target)"
+        [ -x "$target/bin/switch-to-configuration" ] || die "the installed system has no setup $1 ($target)"
         if (request GET /api/status) 2>/dev/null | jq -e '.streaming or (.rehearsal != null)' >/dev/null; then
           die "on the air, or rehearsing: end it first (mailroom-ctl stop)"
         fi
         "$target/bin/switch-to-configuration" test
         echo
-        echo "Canvas: $1. OBS restarts on it by itself within a minute or two (close the OBS desktop, which holds that back)."
+        echo "Setup: $1. OBS restarts on it by itself within a minute or two (close the OBS desktop, which holds that back)."
         echo "Check with: mailroom-ctl status"
       }
 
@@ -1195,7 +1196,7 @@
         connect) connect ;;
         status) status ;;
         proxy-token) proxy_token ;;
-        canvas) canvas "''${1:-}" ;;
+        setup) setup "''${1:-}" ;;
         live)
           if [ "''${1:-}" = --confirm ]; then
             answer=$(request POST /api/stream/start '{"confirm": true}')
@@ -1288,17 +1289,27 @@ in {
         a rebuild keep them.
       '';
     };
-    canvases = lib.mkOption {
-      type = lib.types.attrsOf (lib.types.attrsOf lib.types.raw);
+    setups = lib.mkOption {
+      type = lib.types.attrsOf lib.types.deferredModule;
       default = {};
-      example = lib.literalExpression ''{ "4k60" = { width = 3840; height = 2160; fps = 60; codec = "hevc"; }; }'';
+      example = lib.literalExpression ''
+        {
+          "4k60".services.mailroom.obs.video = {
+            width = lib.mkForce 3840;
+            height = lib.mkForce 2160;
+            fps = lib.mkForce 60;
+            codec = lib.mkForce "hevc";
+          };
+        }
+      '';
       description = ''
-        Other values of services.mailroom.obs.video to try on the box without
-        a rebuild, by name (lower-case letters, digits and "-"). Each is built
-        with the system as the specialisation canvas-<name>;
-        `mailroom-ctl canvas <name>` changes to it off air and
-        `mailroom-ctl canvas default` back, and so does a reboot. What is
-        not named stays as configured. It costs an entry per name in the
+        Other stream settings to change to on the box without a rebuild, by
+        name (lower-case letters, digits and "-"): each a module on top of
+        this configuration, with lib.mkForce for what it sets differently.
+        Each is built with the system as the specialisation setup-<name>;
+        `mailroom-ctl setup <name>` changes to it off air and
+        `mailroom-ctl setup default` back, and so does a reboot. What a setup
+        does not name stays as configured. It costs an entry per name in the
         boot menu, which nothing chooses by itself, and evaluation time.
       '';
     };
@@ -1763,12 +1774,10 @@ in {
       # entry with restartUnits = ["mailroomd.service"]>; }.
     };
 
-    # ---- Other picture sizes (canvases) --------------------------------------
-    specialisation = lib.mapAttrs' (name: video:
-      lib.nameValuePair "canvas-${name}" {
-        configuration.services.mailroom.obs.video = lib.mapAttrs (_: lib.mkForce) video;
-      })
-    hostCfg.canvases;
+    # ---- Other stream settings (setups) --------------------------------------
+    specialisation =
+      lib.mapAttrs' (name: module: lib.nameValuePair "setup-${name}" {configuration = module;})
+      hostCfg.setups;
 
     # ---- RTMPS: the certificate (header, "RTMPS") -----------------------------
     security.acme = lib.mkIf hostCfg.rtmps.enable {
